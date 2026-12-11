@@ -1,0 +1,212 @@
+export type RunKind = "swarm16" | "fork8";
+export type RunMode = "live" | "demo";
+export type ExecutionMode = "pending" | "cow_fork" | "wave_microvm" | "parallel_create" | "demo";
+export type RunStatus = "booting" | "forking" | "running" | "completed" | "failed";
+export type AgentStatus = "queued" | "vm_booted" | "designing" | "verifying" | "ready" | "failed";
+
+export interface ServerTimingPhase {
+  name: string;
+  dur_ms: number;
+}
+
+export interface ForkBatchTelemetry {
+  batch_index: number;
+  count: number;
+  duration_ms: number;
+  server_timing: ServerTimingPhase[];
+  sandbox_ids: string[];
+}
+
+export interface ScrapeSummary {
+  url: string;
+  final_url: string;
+  status_code: number;
+  title: string | null;
+  tier: string;
+  latency_ms: number;
+  excerpt: string;
+  key_points: string[];
+  error: string | null;
+}
+
+export interface DesignStat {
+  value: string;
+  label: string;
+}
+
+export interface DesignFeatureCard {
+  tag: string;
+  title: string;
+  body: string;
+}
+
+export interface DesignVisualMotif {
+  title: string;
+  metric_label: string;
+  metric_value: string;
+  delta: string;
+  nodes: string[];
+}
+
+export interface DesignPalette {
+  primary: string;
+  accent: string;
+  surface: string;
+}
+
+export interface DesignSpec {
+  brand_name: string;
+  theme_name: string;
+  tagline: string;
+  eyebrow: string;
+  headline: string;
+  subheadline: string;
+  cta_primary: string;
+  cta_secondary: string;
+  nav_links: string[];
+  stats: DesignStat[];
+  feature_cards: DesignFeatureCard[];
+  palette: DesignPalette;
+  accent_style: string;
+  visual_motif: DesignVisualMotif;
+  proof_logos: string[];
+}
+
+export interface ArtDirection {
+  index: number;
+  id: string;
+  name: string;
+  category: string;
+  tone: "light" | "dark" | "warm" | "vivid";
+  brief: string;
+  default_palette: DesignPalette;
+  accent_style: string;
+}
+
+export interface MutationRecipe {
+  index: number;
+  id: string;
+  label: string;
+  subtitle: string;
+  instruction: string;
+  direction_override_id?: string;
+}
+
+export interface AgentDesignRecord {
+  id: string;
+  run_id: string;
+  agent_index: number;
+  direction_id: string;
+  direction_name: string;
+  direction_category: string;
+  direction_tone: "light" | "dark" | "warm" | "vivid";
+  mutation_label: string | null;
+  sandbox_id: string | null;
+  status: AgentStatus;
+  infer_ms: number | null;
+  exec_ms: number | null;
+  total_ms: number | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  spec: DesignSpec | null;
+  html: string | null;
+  byte_size: number;
+  svg_count: number;
+  broken_img_count: number;
+  sha256: string | null;
+  score: number | null;
+  rank: number | null;
+  is_top_pick: boolean;
+  error_message: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface DesignRunRecord {
+  id: string;
+  kind: RunKind;
+  parent_run_id: string | null;
+  source_agent_index: number | null;
+  source_direction_name: string | null;
+  preset_id: string | null;
+  input: string;
+  input_kind: "url" | "pitch";
+  display_title: string;
+  normalized_url: string | null;
+  scrape: ScrapeSummary | null;
+  mode: RunMode;
+  execution_mode: ExecutionMode;
+  fallback_reason: string | null;
+  status: RunStatus;
+  model: string;
+  target_count: number;
+  parent_sandbox_id: string | null;
+  boot_ms: number | null;
+  seed_ms: number | null;
+  scrape_ms: number | null;
+  fork_ms: number | null;
+  fork_batches: ForkBatchTelemetry[];
+  total_ms: number | null;
+  cleanup_ms: number | null;
+  vms_spawned: number;
+  vms_cleaned: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  cost_usd: number;
+  legacy_est_s: number;
+  legacy_est_cost_usd: number;
+  completed_count: number;
+  top_pick_indices: number[];
+  error_message: string | null;
+  created_at: string;
+  finished_at: string | null;
+  agents: AgentDesignRecord[];
+}
+
+export interface DesignRunSummary {
+  id: string;
+  kind: RunKind;
+  parent_run_id: string | null;
+  display_title: string;
+  input: string;
+  input_kind: "url" | "pitch";
+  mode: RunMode;
+  execution_mode: ExecutionMode;
+  status: RunStatus;
+  target_count: number;
+  completed_count: number;
+  vms_spawned: number;
+  vms_cleaned: number;
+  fork_ms: number | null;
+  total_ms: number | null;
+  cost_usd: number;
+  created_at: string;
+  finished_at: string | null;
+}
+
+export interface PresetItem {
+  id: string;
+  label: string;
+  input: string;
+  kind: "url" | "pitch";
+  hint: string;
+  brand_name: string;
+  fallback_excerpt: string;
+}
+
+export type RunEventType =
+  | "snapshot"
+  | "scrape_done"
+  | "parent_booted"
+  | "fork_complete"
+  | "agent_state"
+  | "agent_done"
+  | "run_done"
+  | "run_error";
+
+export interface RunEvent {
+  type: RunEventType;
+  run_id: string;
+  ts: string;
+  payload: Record<string, unknown>;
+}
