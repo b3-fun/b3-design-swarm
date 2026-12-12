@@ -671,7 +671,7 @@ export class DesignSwarmOrchestrator {
               inferSem,
               messages,
               isFork16 ? 0.85 : 0.84,
-              280,
+              360,
               signal,
             );
             return {

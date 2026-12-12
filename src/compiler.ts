@@ -75,7 +75,7 @@ export function buildAgentMessages(direction: ArtDirection, ctx: BriefContext): 
         `Style #${direction.index + 1}: ${direction.name} (${direction.category}) — ${direction.brief}`,
         `Creative angle: ${angle}. Invent an ORIGINAL 3-7 word headline (NEVER reuse the existing site tagline).`,
         `Return minified JSON with exact keys:`,
-        `{"brand":"<=18c","eyebrow":"2-3 words","headline":"original 3-7 words <=50c","subheadline":"1 sharp original sentence <=105c","cta1":"2-3 words","cta2":"2-3 words","stats":[["val","2w label"],["val","2w label"],["val","2w label"]],"features":[["tag","2-3w title","<=64c"],["tag","2-3w title","<=64c"],["tag","2-3w title","<=64c"]],"motif":["2-3w chart title","hero metric","delta"]}`,
+        `{"brand":"<=18c","eyebrow":"2-3 words","headline":"original 3-7 words <=50c","subheadline":"1 sharp original sentence <=105c","cta1":"2-3 words","cta2":"2-3 words","stats":[{"v":"val","l":"2w label"},{"v":"val","l":"2w label"},{"v":"val","l":"2w label"}],"features":[{"t":"tag","h":"2-3w title","b":"<=64c"},{"t":"tag","h":"2-3w title","b":"<=64c"},{"t":"tag","h":"2-3w title","b":"<=64c"}],"motif":{"t":"2-3w chart title","v":"hero metric","d":"delta"}}`,
       ].join("\n"),
     },
   ];
@@ -99,7 +99,7 @@ export function buildMutationMessages(
         `Mutate ${sourceSpec.brand_name} (${ctx.displayTitle}) | Original: "${sourceSpec.headline}"`,
         `Mutation: ${recipe.label} — ${recipe.instruction}`,
         `Style: ${direction.name} — ${direction.brief}`,
-        `Return minified JSON: {"brand":"<=18c","eyebrow":"2-3w","headline":"4-7w <=52c","subheadline":"<=105c","cta1":"2-3w","cta2":"2-3w","stats":[["v","l"],["v","l"],["v","l"]],"features":[["tag","title","<=64c"],["tag","title","<=64c"],["tag","title","<=64c"]],"motif":["title","val","delta"]}`,
+        `Return minified JSON: {"brand":"<=18c","eyebrow":"2-3w","headline":"fresh 3-7w <=50c","subheadline":"<=105c","cta1":"2-3w","cta2":"2-3w","stats":[{"v":"val","l":"lbl"},{"v":"val","l":"lbl"},{"v":"val","l":"lbl"}],"features":[{"t":"tag","h":"title","b":"<=64c"},{"t":"tag","h":"title","b":"<=64c"},{"t":"tag","h":"title","b":"<=64c"}],"motif":{"t":"title","v":"val","d":"delta"}}`,
       ].join("\n"),
     },
   ];
@@ -146,8 +146,8 @@ export function parseAndSanitizeSpec(
     }
     const obj = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
     return {
-      value: cleanText(obj.value, fb.stats[i].value, 16),
-      label: cleanText(obj.label, fb.stats[i].label, 24),
+      value: cleanText(obj.v ?? obj.value, fb.stats[i].value, 16),
+      label: cleanText(obj.l ?? obj.label, fb.stats[i].label, 24),
     };
   });
 
@@ -167,9 +167,9 @@ export function parseAndSanitizeSpec(
     }
     const obj = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
     return {
-      tag: cleanText(obj.tag, fb.feature_cards[i].tag, 16),
-      title: cleanText(obj.title, fb.feature_cards[i].title, 30),
-      body: cleanText(obj.body, fb.feature_cards[i].body, 78),
+      tag: cleanText(obj.t ?? obj.tag, fb.feature_cards[i].tag, 16),
+      title: cleanText(obj.h ?? obj.title, fb.feature_cards[i].title, 30),
+      body: cleanText(obj.b ?? obj.body, fb.feature_cards[i].body, 78),
     };
   });
 
@@ -190,6 +190,15 @@ export function parseAndSanitizeSpec(
       metric_label: fb.visual_motif.metric_label,
       metric_value: cleanText(parsed.motif[1], fb.visual_motif.metric_value, 16),
       delta: cleanText(parsed.motif[2], fb.visual_motif.delta, 16),
+      nodes: fb.visual_motif.nodes,
+    };
+  } else if (parsed.motif && typeof parsed.motif === "object") {
+    const m = parsed.motif as Record<string, unknown>;
+    visualMotif = {
+      title: cleanText(m.t ?? m.title, fb.visual_motif.title, 28),
+      metric_label: fb.visual_motif.metric_label,
+      metric_value: cleanText(m.v ?? m.metric_value, fb.visual_motif.metric_value, 16),
+      delta: cleanText(m.d ?? m.delta, fb.visual_motif.delta, 16),
       nodes: fb.visual_motif.nodes,
     };
   } else if (parsed.visual_motif && typeof parsed.visual_motif === "object") {

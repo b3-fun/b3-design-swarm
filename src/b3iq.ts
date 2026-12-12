@@ -420,6 +420,7 @@ export class HttpB3IQClient implements B3IQClient {
         messages: params.messages,
         temperature: params.temperature,
         max_tokens: params.max_tokens ?? 520,
+        response_format: { type: "json_object" },
       }),
       signal: this.#combineSignals(this.inferTimeoutMs, params.signal),
     });
