@@ -477,7 +477,7 @@ function buildDesignCardElement(run, agt) {
 
   card.innerHTML = `
     <div class="tile-viewport">
-      <iframe class="tile-iframe" sandbox="allow-scripts" loading="eager" title="${escapeHtml(fullLabel)}" hidden></iframe>
+      <iframe class="tile-iframe" sandbox="allow-same-origin" loading="eager" title="${escapeHtml(fullLabel)}" hidden></iframe>
       <div class="tile-skeleton">
         <div class="skel-top">
           <span class="skel-idx">${numStr}</span>
