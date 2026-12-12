@@ -54,7 +54,7 @@ Open [localhost:8000](http://127.0.0.1:8000). Demo mode simulates generation and
 Deploy [b3iq.yaml](./b3iq.yaml) with B3IQ inference, Vision and sandbox access. URL briefs use Vision to extract page context. If retrieval fails, the run can continue with the available brief. Review the copy and imagery before publishing.
 
 - **Generation** — The service combines model output with built-in layouts and artwork. It prepares a parent sandbox and processes designs in waves. The number you select is the target design count. Available capacity affects completion time.
-- **Settings** — `B3IQ_MODEL` defaults to `b3os/default`. `INFER_CONCURRENCY` controls simultaneous model requests, up to 16. Live generation and forking consume credits.
+- **Settings** — `B3IQ_MODEL` defaults to `b3os/default`. `INFER_CONCURRENCY` defaults to 12 simultaneous model requests with a maximum of 16. Remaining designers queue locally. Live generation and forking consume credits.
 - **Storage** — Runs are shared on the default public service. SQLite history persists on the studio volume mounted at `/data`. Use public inputs or restrict access.
 
 For a local live run, unset `DEMO_MODE`, configure `B3IQ_API_URL` and supply `B3IQ_API_KEY` as a secret if your gateway requires it. Use `HOST=127.0.0.1 DATA_DIR=./data/live npm start` to keep live history separate.

@@ -16,6 +16,12 @@ import { DemoB3IQClient } from "../src/demo.ts";
 import { ART_DIRECTIONS, MUTATION_RECIPES, PRESETS, classifyInput } from "../src/directions.ts";
 import { DesignSwarmOrchestrator, planWaveSizes } from "../src/orchestrator.ts";
 
+test("default request budget leaves headroom for a 16-designer run", () => {
+  assert.equal(loadConfig({}).inferConcurrency, 12);
+  assert.equal(loadConfig({ INFER_CONCURRENCY: "5" }).inferConcurrency, 5);
+  assert.equal(loadConfig({ INFER_CONCURRENCY: "32" }).inferConcurrency, 16);
+});
+
 function makeTestHarness() {
   const config = loadConfig({
     DATA_DIR: ":memory:",
