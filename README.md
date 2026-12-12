@@ -56,7 +56,7 @@
   <img src="./assets/stack-comparison.png" alt="B3IQ vs. DIY Stack — Design Swarm" width="880" />
 </p>
 
-<p align="center"><em>Live measured timings on [`design-swarm.b3iq.app`](https://design-swarm.b3iq.app) vs estimated stitched cloud baselines. Full benchmark suite and raw JSON in [b3-fun/b3-platform-benchmarks](https://github.com/b3-fun/b3-platform-benchmarks).</em></p>
+<p align="center"><em>Live measured timings on <a href="https://design-swarm.b3iq.app"><code>design-swarm.b3iq.app</code></a> vs estimated stitched cloud baselines. Full benchmark suite and raw JSON in <a href="https://github.com/b3-fun/b3-platform-benchmarks">b3-fun/b3-platform-benchmarks</a>.</em></p>
 
 <details>
 <summary><strong>View measured swarm vs. legacy cloud breakdown</strong></summary>
