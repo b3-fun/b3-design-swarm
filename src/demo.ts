@@ -9,7 +9,7 @@ import type {
   ForkSandboxResult,
   SandboxInfo,
 } from "./b3iq.ts";
-import { buildDefaultSpec } from "./compiler.ts";
+import { buildConcept } from "./concepts.ts";
 import { ART_DIRECTIONS, findPreset } from "./directions.ts";
 import type { ScrapeSummary } from "./types.ts";
 
@@ -44,7 +44,7 @@ export class DemoB3IQClient implements B3IQClient {
       title: preset ? `${preset.brand_name} — ${preset.hint}` : `${host} — Homepage`,
       tier: "demo-fetch",
       latency_ms: 42,
-      excerpt: preset?.fallback_excerpt || `Live homepage content extracted from ${host}.`,
+      excerpt: preset?.fallback_excerpt || `Sample brief for ${host}.`,
       key_points: [preset?.hint || `Modern landing page for ${host}`],
       error: null,
     };
@@ -126,35 +126,20 @@ export class DemoB3IQClient implements B3IQClient {
     const jitter = Math.floor(Math.random() * Math.max(15, this.#delayMs * 2));
     await this.#sleep(this.#delayMs + jitter);
 
-    const styleNumMatch = /Style #(\d+):/.exec(userPrompt);
-    const matchedDir = styleNumMatch
-      ? (ART_DIRECTIONS[Number.parseInt(styleNumMatch[1], 10) - 1] ?? ART_DIRECTIONS[0])
-      : (ART_DIRECTIONS.find((d) => userPrompt.includes(d.name)) ?? ART_DIRECTIONS[0]);
-    const brandMatch = /Brand:\s*([^\s(\n]+)/.exec(userPrompt);
-    const brand = brandMatch?.[1]?.trim() || "Stripe";
-
-    const spec = buildDefaultSpec(matchedDir, {
-      input: brand.toLowerCase(),
-      inputKind: "url",
-      brandName: brand,
-      displayTitle: brand.toLowerCase(),
-      scrape: null,
-      fallbackExcerpt: "",
-    });
-    const variants = [
-      `${spec.brand_name}, distilled to pure signal`,
-      `The next era of ${spec.brand_name}`,
-      `Built for effortless ${spec.brand_name} scale`,
-      `Every ${spec.brand_name} workflow unified`,
-      `Ship faster with ${spec.brand_name} now`,
-      `Global velocity by ${spec.brand_name}`,
-      `${spec.brand_name}. Nothing superfluous.`,
-      `Inside the future of ${spec.brand_name}`,
-    ];
+    // The first line is authored by creativeBrief. Retain multi-word brands,
+    // free-form pitches and the parent identity when the user forks a design.
+    const project = JSON.parse(userPrompt.split("\n", 1)[0]);
+    const direction = ART_DIRECTIONS[project.style] ?? ART_DIRECTIONS[0];
+    const spec = buildConcept(direction, project.brand, project.input, project.kind === "pitch",
+      null, project.variation);
+    // Keep every fork distinct without duplicating the following recipe's headline.
+    if (project.original === spec.headline) {
+      spec.headline = `${spec.brand_name} / ${spec.nav_links[0]}`;
+    }
     const compact = {
       brand: spec.brand_name,
       eyebrow: spec.eyebrow,
-      headline: variants[matchedDir.index % variants.length],
+      headline: spec.headline,
       subheadline: spec.subheadline,
       cta1: spec.cta_primary,
       cta2: spec.cta_secondary,

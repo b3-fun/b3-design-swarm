@@ -5,6 +5,8 @@ const state = {
   meta: null,
   selectedScale: 36, // 16 | 36 | 64
   densityMode: "cinema", // "cinema" | "detail"
+  example: null,
+  libraryOpen: false,
   originalRun: null,
   forkedRun: null,
   activeView: "original", // "original" | "forked"
@@ -94,7 +96,14 @@ const els = {
   historyList: document.getElementById("history-list"),
 };
 
+const styleToggle = document.getElementById("style-toggle");
+styleToggle.addEventListener("click", () => {
+  state.libraryOpen = !state.libraryOpen;
+  renderFullView();
+});
+
 function getDisplayedRun() {
+  if (!state.originalRun) return state.libraryOpen ? null : state.example;
   return state.activeView === "forked" && state.forkedRun
     ? state.forkedRun
     : state.originalRun;
@@ -144,13 +153,14 @@ function setSelectedScale(scale) {
     btn.setAttribute("aria-pressed", String(active));
   }
   if (!els.btnLaunch.disabled) {
-    els.btnLaunchLabel.textContent = `Launch ${state.selectedScale} Designers`;
+    els.btnLaunchLabel.textContent = `Generate ${state.selectedScale} designs`;
   }
 }
 
 function setDensityMode(mode) {
   state.densityMode = mode === "detail" ? "detail" : "cinema";
   const isCinema = state.densityMode === "cinema";
+  els.designGrid.classList.toggle("large", !isCinema);
   els.btnDensityCinema.classList.toggle("active", isCinema);
   els.btnDensityCinema.setAttribute("aria-pressed", String(isCinema));
   els.btnDensityDetail.classList.toggle("active", !isCinema);
@@ -163,7 +173,26 @@ function setDensityMode(mode) {
 }
 
 // ── Crisp iframe scaling via ResizeObserver (1200x750 -> card 16:10 box) ─────
+const pendingHtml = new WeakMap();
 function initTileScaling() {
+  // A 64-way wall should only lay out HTML documents near the viewport.
+  state.visibility = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      const viewport = entry.target;
+      if (!entry.isIntersecting || !viewport.isConnected || !pendingHtml.has(viewport)) continue;
+      const frame = document.createElement("iframe");
+      frame.className = "tile-iframe";
+      frame.title = viewport.dataset.title;
+      frame.tabIndex = -1;
+      frame.setAttribute("sandbox", "");
+      frame.srcdoc = pendingHtml.get(viewport);
+      frame.style.transform = `scale(${viewport.clientWidth / 1200})`;
+      viewport.prepend(frame);
+      viewport.querySelector(".tile-skeleton").hidden = true;
+      state.visibility.unobserve(viewport);
+      pendingHtml.delete(viewport);
+    }
+  }, {rootMargin:"220px 0px"});
   state.tileResizeObserver = new ResizeObserver((entries) => {
     for (const entry of entries) {
       const vp = entry.target;
@@ -197,33 +226,47 @@ function rescaleAllVisibleFrames() {
 
 // ── Render Presets ────────────────────────────────────────────────────────────
 function renderPresets() {
-  const presets = state.meta?.presets || [];
+  const presets = [
+    { id: "fog-house", label: "Fog House", input: els.promptInput.defaultValue },
+    ...state.meta.presets,
+  ];
   els.presetsList.innerHTML = "";
   for (const preset of presets) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "preset-chip";
     btn.dataset.presetId = preset.id;
-    btn.innerHTML = `<span>${escapeHtml(preset.label)}</span><span class="preset-chip-kind">${preset.kind === "url" ? "URL" : "Pitch"}</span>`;
+    btn.value = preset.input;
+    btn.textContent = preset.label;
     btn.addEventListener("click", () => {
       els.promptInput.value = preset.input;
-      highlightActivePreset(preset.id);
-      void startNewRun(preset.input, preset.id, state.selectedScale);
+      highlightActivePreset();
+      els.promptInput.focus();
     });
     els.presetsList.appendChild(btn);
   }
+  highlightActivePreset();
 }
 
-function highlightActivePreset(presetId) {
+function highlightActivePreset() {
   for (const btn of els.presetsList.querySelectorAll(".preset-chip")) {
-    btn.classList.toggle("active", btn.dataset.presetId === presetId);
+    const active = btn.value === els.promptInput.value.trim();
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
   }
 }
 
 // ── Main Render Orchestrator ──────────────────────────────────────────────────
 function renderFullView() {
   const run = getDisplayedRun();
+  if (designer.open && designer.dataset.run !== run?.id) designer.close();
   const hasForked = Boolean(state.forkedRun);
+  const example = run?.mode === "example";
+  els.designGrid.classList.toggle("examples", example);
+  styleToggle.hidden = !state.example || !!state.originalRun;
+  styleToggle.textContent = state.libraryOpen ? "View examples" : "Styles";
+  els.infraDrawer.hidden = !run || example;
+  els.btnInfraJump.hidden = !run || example;
   els.viewTabs.hidden = !hasForked;
   if (hasForked && state.originalRun) {
     const isForkTab = state.activeView === "forked";
@@ -243,15 +286,27 @@ function renderFullView() {
   const cols = resolveGridColumns(run.target_count);
   els.designGrid.dataset.cols = String(cols);
 
-  els.wallTitle.textContent = run.display_title;
-  if (run.scrape && run.scrape.status_code > 0) {
+  document.querySelector(".wall-hint").textContent = "Select a site to inspect or fork";
+  els.wallTitle.textContent = run.input === state.example?.input && run.kind !== "fork16" ? "Fog House" : run.display_title;
+  if (example) {
+    els.wallScrapePill.hidden = true;
+    renderWallCards(run);
+    els.wallProgressPill.textContent = "Examples";
+    syncComparison(run);
+    return;
+  }
+  if (run.mode === "demo") {
     els.wallScrapePill.hidden = false;
-    els.wallScrapePill.dataset.tone = "success";
-    els.wallScrapePill.textContent = `Live Scraped · ${Math.round(run.scrape.latency_ms)}ms`;
+    els.wallScrapePill.dataset.tone = "quiet";
+    els.wallScrapePill.textContent = "Simulated";
+  } else if (run.scrape && run.scrape.status_code > 0) {
+    els.wallScrapePill.hidden = false;
+    els.wallScrapePill.dataset.tone = "quiet";
+    els.wallScrapePill.textContent = `Fetched · ${Math.round(run.scrape.latency_ms)}ms`;
   } else if (run.input_kind === "pitch") {
     els.wallScrapePill.hidden = false;
     els.wallScrapePill.dataset.tone = "quiet";
-    els.wallScrapePill.textContent = "Startup Pitch Brief";
+    els.wallScrapePill.textContent = "Pitch";
   } else {
     els.wallScrapePill.hidden = true;
   }
@@ -259,61 +314,80 @@ function renderFullView() {
   renderBurstStrip(run);
   renderSpeedRace(run);
   renderWallCards(run);
+  refreshDesigner();
+  syncComparison(run);
   renderInfraProof(run);
 }
 
 function renderIdleCatalog() {
+  els.infraDrawer.hidden = true;
+  els.btnInfraJump.hidden = true;
+  syncComparison(null);
   const count = state.selectedScale;
   const directions = (state.meta?.directions || []).slice(0, count);
   els.designGrid.dataset.cols = String(resolveGridColumns(count));
-  els.wallTitle.textContent = `Ready — pick a website to launch ${count} live AI designers`;
-  els.wallProgressPill.textContent = `${count} art directions standing by`;
+  els.wallTitle.textContent = `Style library`;
+  els.wallProgressPill.textContent = `${count} directions`;
   els.wallProgressPill.dataset.tone = "quiet";
   els.wallScrapePill.hidden = true;
 
-  els.burstNodes.dataset.scale = String(count);
-  els.burstNodes.innerHTML = "";
-  for (let i = 0; i < count; i += 1) {
-    const dot = document.createElement("button");
-    dot.type = "button";
-    dot.className = "burst-node";
-    dot.textContent = String(i + 1).padStart(2, "0");
-    dot.dataset.state = "queued";
-    dot.addEventListener("click", () => {
-      void startNewRun(els.promptInput.value.trim() || "stripe.com", null, state.selectedScale);
-    });
-    els.burstNodes.appendChild(dot);
-  }
-
-  els.designGrid.innerHTML = "";
+  document.querySelector(".wall-hint").textContent = "Select a style to preview";
+  state.visibility.disconnect();
+  state.tileResizeObserver.disconnect();
+  delete els.designGrid.dataset.runId;
+  els.designGrid.replaceChildren();
   for (const dir of directions) {
-    const card = document.createElement("div");
-    card.className = "design-card";
-    card.dataset.ready = "false";
-    card.innerHTML = `
-      <div class="tile-viewport">
-        <div class="tile-skeleton" style="animation:none">
-          <div class="skel-top">
-            <span class="skel-idx">${String(dir.index + 1).padStart(2, "0")}</span>
-            <span class="b3-pill" data-tone="quiet">${escapeHtml(dir.category)}</span>
-          </div>
-          <div class="skel-dir">${escapeHtml(dir.name)}</div>
-          <div class="skel-bottom"><span>MicroVM</span><span class="mono">512 MiB</span></div>
-        </div>
-      </div>
-      <div class="tile-footer">
-        <div class="tile-footer-left">
-          <span class="tile-num">${String(dir.index + 1).padStart(2, "0")}</span>
-          <span class="tile-name">${escapeHtml(dir.short_name || dir.name)}</span>
-        </div>
-        <span class="tile-time">Ready</span>
-      </div>`;
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "design-card sample";
+    card.innerHTML = `${swatch(dir)}
+      <span class="tile-footer"><span class="tile-name">${escapeHtml(dir.name)}</span>
+      <span class="tile-num">${String(dir.index + 1).padStart(2, "0")}</span></span>`;
     card.addEventListener("click", () => {
-      void startNewRun(els.promptInput.value.trim() || "stripe.com", null, state.selectedScale);
+      const dialog = document.createElement("dialog");
+      dialog.className = "style-preview";
+      dialog.setAttribute("aria-label", dir.name);
+      dialog.innerHTML = `${swatch(dir)}<h2>${escapeHtml(dir.name)}</h2>
+        <p>${escapeHtml(dir.brief)}</p><form method="dialog"><button class="b3-btn b3-btn-raised">Close</button></form>`;
+      dialog.addEventListener("close", () => dialog.remove(), {once:true});
+      document.body.appendChild(dialog);
+      dialog.showModal();
     });
     els.designGrid.appendChild(card);
   }
 }
+
+// Palette studies use the compiler's colors, without running a generation.
+function swatch(dir) {
+  const {bg, ink, accent, accent2} = dir.theme || {};
+  const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
+  const primary = color(accent, "#215bff");
+  const secondary = color(accent2, "#90bfff");
+  const print = ["luxury","newspaper","magazine","memo","organic"].includes(dir.layout);
+  let motif;
+  switch (dir.layout) {
+    case "cockpit": case "terminal": case "fintech": case "industrial":
+      motif = Array.from({length:16}, (_,i) => {
+        const h = 8 + ((i * 41 + dir.index) % 32) + i * 2;
+        return `<rect x="${92+i*6}" y="${92-h}" width="4" height="${h}" fill="${i%4 ? primary : secondary}"/>`;
+      }).join("");
+      break;
+    case "bento": case "split": case "trust": case "brutalist":
+      motif = [0,1,2,3].map(i => `<rect x="${102+i%2*44}" y="${18+Math.floor(i/2)*40}" width="40" height="36" rx="${i===dir.index%4?18:5}" fill="${i%3 ? primary : secondary}" opacity="${1-i*.13}"/>`).join("");
+      break;
+    case "swiss": case "poster": case "monochrome":
+      motif = `<circle cx="143" cy="56" r="42" fill="${primary}"/><path d="M98 96L184 10V96Z" fill="${secondary}"/>`;
+      break;
+    default:
+      motif = Array.from({length:15}, (_,i) => `<ellipse cx="144" cy="55" rx="46" ry="22" transform="rotate(${i*8+dir.index*11} 144 55)" fill="none" stroke="${i<9 ? primary : secondary}" stroke-width="1.6"/>`).join("");
+  }
+  return `<svg viewBox="0 0 200 110" aria-hidden="true" fill="${color(ink,"#16171b")}">
+    <rect width="200" height="110" fill="${color(bg,"#f2f3f5")}"/>
+    <text x="12" y="65" font-family="${print ? "Georgia" : "Manrope App, sans-serif"}" font-size="46" font-weight="${print?400:800}" letter-spacing="-3">Aa</text>
+    <path d="M14 78h62v3H14zm0 8h44v3H14z" opacity=".5"/>${motif}</svg>`;
+}
+
+
 
 function renderBurstStrip(run) {
   const target = run.target_count;
@@ -341,12 +415,7 @@ function renderBurstStrip(run) {
     node.title = `${String(agt.agent_index + 1).padStart(2, "0")} · ${agt.mutation_label || agt.direction_name} (${agt.status})`;
     node.textContent = String(agt.agent_index + 1).padStart(2, "0");
     node.addEventListener("click", () => {
-      if (agt.status === "ready" && agt.html) {
-        openPreviewModal(agt.agent_index);
-      } else {
-        const card = els.designGrid.querySelector(`[data-agent-index="${agt.agent_index}"]`);
-        card?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
+      inspectDesigner(agt.agent_index);
     });
     els.burstNodes.appendChild(node);
   }
@@ -382,68 +451,213 @@ function formatLegacyEstDuration(seconds) {
   return `~${seconds}s est`;
 }
 
-function renderSpeedRace(run, liveElapsedMs = null) {
-  const isRunning = run.status === "booting" || run.status === "forking" || run.status === "running";
-  const elapsedMs = isRunning
-    ? (liveElapsedMs ?? Math.max(100, performance.now() - state.runStartedPerf))
-    : (run.total_ms ?? 0);
-  const elapsedSec = elapsedMs / 1000;
-  const count = run.target_count;
-  const legacyTargetS = run.legacy_est_s || (count >= 64 ? 380 : count >= 36 ? 210 : 95);
-  const legacyCost = run.legacy_est_cost_usd || (count >= 64 ? 1.65 : count >= 36 ? 0.95 : 0.45);
-  const legacyDurText = formatLegacyEstDuration(legacyTargetS);
+function renderSpeedRace(run, elapsedMs = null) {
+  const comparison = els.b3RaceReadout.closest(".race-card");
+  if (elapsedMs != null) els.kpiClock.textContent = `${(elapsedMs / 1000).toFixed(1)}s`;
+  const seconds = (run.total_ms || 0) / 1000;
+  const estimate = run.legacy_est_s;
+  comparison.hidden = run.mode === "demo" || state.meta?.demo_mode ||
+    run.status !== "completed" || !(seconds > 0) || !(estimate > 0);
+  if (comparison.hidden) return;
 
-  els.raceSubtitle.textContent =
-    run.kind === "fork16"
-      ? `16 COW-forked mutations · 1 winning microVM`
-      : `${count} isolated computers designing simultaneously`;
+  // Durations share a zero baseline. No minimum speedup, projected progress or assumed spend.
+  const duration = Math.max(seconds, estimate);
+  els.b3RaceBar.style.width = `${seconds / duration * 100}%`;
+  els.legacyRaceBar.style.width = `${estimate / duration * 100}%`;
+  els.b3RaceReadout.textContent = `${seconds.toFixed(2)}s` + (run.cost_usd != null ? ` · ${formatUsd(run.cost_usd)}` : "");
+  els.legacyRaceReadout.textContent = formatLegacyEstDuration(estimate) +
+    (run.legacy_est_cost_usd != null ? ` · ${formatUsd(run.legacy_est_cost_usd)}` : "");
+  els.raceSubtitle.textContent = `${run.target_count} designs`;
+  els.raceAdvantagePill.textContent = "Time · shorter is faster";
+  els.raceAdvantagePill.dataset.tone = "quiet";
+}
 
-  if (isRunning) {
-    const b3Pct = Math.max(8, Math.min(96, Math.round((run.completed_count / count) * 90 + 8)));
-    els.b3RaceBar.style.width = `${b3Pct}%`;
-    els.b3RaceBar.classList.remove("is-done");
-    const phaseText =
-      run.status === "booting"
-        ? "Booting parent VM & scraping"
-        : `${run.completed_count}/${count} live websites ready`;
-    els.b3RaceReadout.textContent = `${count} isolated computers · ${elapsedSec.toFixed(1)}s · ${phaseText}`;
+// Keep selection tied to a single wall. Original and forked agents share indices.
+const compare = document.getElementById("compare-toggle");
+const compareExample = document.getElementById("btn-compare-example");
+compareExample.addEventListener("click", () => {
+  if (getDisplayedRun()?.mode !== "example" || state.modalAgentIndex == null) return;
+  choices = [state.modalAgentIndex];
+  choosing = true;
+  closePreviewModal();
+  paintChoices();
+  compare.scrollIntoView({block:"nearest"});
+});
+const comparison = document.getElementById("comparison");
+const pair = document.getElementById("pair");
+const compareHint = document.querySelector(".wall-hint");
+let choosing = false;
+let choices = [];
+let comparisonId;
 
-    const legacyPct = Math.min(20, Math.max(3, (elapsedSec / legacyTargetS) * 100));
-    const provIdx = Math.min(count, Math.max(1, Math.floor(elapsedSec / 2.8) + 1));
-    els.legacyRaceBar.style.width = `${legacyPct}%`;
-    els.legacyRaceReadout.textContent = `Booting VM ${provIdx} of ${count}… ${legacyDurText} · $${legacyCost.toFixed(2)} · 4 vendors`;
-    els.raceAdvantagePill.textContent = `Streaming ${run.completed_count}/${count} live…`;
-    els.raceAdvantagePill.dataset.tone = "brand";
-    els.kpiClock.textContent = `${elapsedSec.toFixed(1)}s`;
+function paintChoices() {
+  compare.setAttribute("aria-pressed", String(choosing));
+  compare.textContent = choosing ? "Cancel" : "Compare";
+  compareHint.textContent = choosing ? (choices.length ? "Select one more" : "Select two designs") : "";
+  els.designGrid.classList.toggle("choosing", choosing);
+  for (const tile of els.designGrid.querySelectorAll("[data-agent-index]")) {
+    const selected = choices.includes(Number(tile.dataset.agentIndex));
+    tile.classList.toggle("selected", selected);
+    if (choosing) tile.setAttribute("aria-pressed", String(selected));
+    else tile.removeAttribute("aria-pressed");
+  }
+}
+
+function syncComparison(run) {
+  compare.hidden = run?.status !== "completed" || run.agents.filter(a => a.status === "ready" && a.html).length < 2;
+  if (comparisonId !== run?.id) {
+    comparisonId = run?.id;
+    choices = [];
+    choosing = false;
+    comparison.close();
+  }
+  paintChoices();
+}
+
+compare.addEventListener("click", () => {
+  choosing = !choosing;
+  choices = [];
+  paintChoices();
+  if (choosing) els.designGrid.querySelector('[data-ready="true"]')?.focus({preventScroll:true});
+});
+
+const pairScale = new ResizeObserver(entries => {
+  for (const {target, contentRect} of entries) {
+    target.querySelector("iframe").style.transform = `scale(${contentRect.width / 1200})`;
+  }
+});
+
+function agentTitle(item) {
+  const number = String(item.agent_index + 1).padStart(2, "0");
+  return `#${number} · ${item.mutation_label || item.direction_name}`;
+}
+
+function agentDirection(item) {
+  const direction = state.meta?.directions?.find(d => d.id === item.direction_id);
+  const recipe = state.meta?.mutations?.find(m => m.label === item.mutation_label);
+  return { direction, recipe };
+}
+
+// Generated markup renders only in sandboxed frames. The source is also
+// available as escaped, read-only text for handoff without a script or server.
+function comparisonDocument(run, agents) {
+  const sections = agents.map(item => {
+    const { direction, recipe } = agentDirection(item);
+    const label = escapeHtml(agentTitle(item));
+    const source = escapeHtml(item.html);
+    const description = [direction?.brief, recipe?.instruction].filter(Boolean).join(" ");
+    const parent = item.mutation_label ? ` · ${item.direction_name}` : "";
+    return `<article>
+      <h2>${label}${escapeHtml(parent)}</h2>
+      <div class="frame"><iframe title="${label}" sandbox="" referrerpolicy="no-referrer" srcdoc="${source}"></iframe></div>
+      <details><summary>Direction &amp; HTML</summary>
+        <p>${escapeHtml(description)}</p>
+        <textarea aria-label="HTML for ${label}" readonly spellcheck="false" rows="7">${source}</textarea>
+      </details>
+    </article>`;
+  });
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src about:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(run.display_title)} · Design Swarm</title>
+<style>
+*{box-sizing:border-box} body{margin:0 auto;max-width:1760px;padding:clamp(14px,3vw,40px);font:14px/1.5 system-ui,sans-serif;color:#242429;background:#f5f5f6;overflow-wrap:anywhere}
+header{font-weight:600;color:#52525b} h1{margin:6px 0 18px;font-size:clamp(20px,2.2vw,32px);letter-spacing:-.035em;line-height:1.25}
+input{accent-color:#0c3eff;vertical-align:middle;margin:0 6px 2px 0}
+label,summary{cursor:pointer;font-weight:500}
+textarea{width:100%;resize:vertical;display:block;background:#f5f5f6;border:1px solid #dddde1;border-radius:8px;padding:10px;font:13px/1.5 monospace;color:#242429}
+main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
+article{background:#fff;border-radius:14px;border:1px solid #dddde1;padding:4px;align-self:start}
+h2{font-size:16px;letter-spacing:-.02em;margin:10px 12px 14px} details{padding:10px 12px;color:#52525b}
+.frame{height:72vh;overflow:hidden;border-radius:10px;container-type:inline-size} iframe{border:0;width:100%;height:100%;display:block}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
+@supports(transform:scale(calc(100cqi / 1200px))){
+  input:not(:checked)~main .frame{height:auto;aspect-ratio:1.6;position:relative}
+  input:not(:checked)~main iframe{position:absolute;width:1200px;height:750px;transform-origin:top left;transform:scale(calc(100cqi / 1200px))}
+}
+input:checked~main{grid-template-columns:minmax(0,1fr)}
+</style>
+</head>
+<body>
+<header>B3IQ · Design Swarm${run.mode === "demo" ? " · Demo" : ""}</header>
+<h1>${escapeHtml(run.input)}</h1>
+<input id="expand" type="checkbox"><label for="expand">Full-width previews</label>
+<main>${sections.join("")}</main>
+</body></html>`;
+}
+
+document.getElementById("download-comparison").addEventListener("click", () => {
+  const run = getDisplayedRun();
+  if (!run || run.id !== comparisonId || choices.length !== 2) return;
+  const agents = choices.map(index => run.agents.find(a => a.agent_index === index));
+  if (!agents.every(item => item?.html)) return;
+  const file = new Blob([comparisonDocument(run, agents)], { type: "text/html;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  const brand = agents[0].spec?.brand_name?.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 36);
+  link.download = `${brand || "design"}-comparison-${choices.map(i => i + 1).join("-")}.html`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+});
+
+function selectDesign(index) {
+  const run = getDisplayedRun();
+  if (!choosing) {
+    choices = [index];
+    paintChoices();
+    openPreviewModal(index);
     return;
   }
-
-  const safeCost = Math.max(0.001, run.cost_usd || 0.007);
-  const speedMult = elapsedSec > 0 ? Math.max(2, Math.round(legacyTargetS / elapsedSec)) : 40;
-  const costMult = Math.max(2, Math.round(legacyCost / safeCost));
-
-  els.b3RaceBar.style.width = "100%";
-  els.b3RaceBar.classList.add("is-done");
-  els.b3RaceReadout.textContent = `${count} isolated computers · ${elapsedSec.toFixed(1)}s · ${formatUsd(run.cost_usd)} · 1 platform`;
-
-  const legacyPctAtFinish = Math.max(5, Math.min(18, Math.round((elapsedSec / legacyTargetS) * 100)));
-  els.legacyRaceBar.style.width = `${legacyPctAtFinish}%`;
-  const provAtFinish = Math.min(count, Math.max(2, Math.floor(elapsedSec / 1.9)));
-  els.legacyRaceReadout.textContent = `Still booting VM ${provAtFinish} of ${count} (${legacyDurText} · $${legacyCost.toFixed(2)} · 4 vendors)`;
-
-  els.raceAdvantagePill.textContent = `${speedMult}× faster · ${costMult}× cheaper`;
-  els.raceAdvantagePill.dataset.tone = "success";
+  choices = choices.includes(index) ? choices.filter(i => i !== index) : [...choices, index];
+  paintChoices();
+  if (choices.length < 2) return;
+  document.getElementById("pair-brief").textContent = run.input;
+  for (const idx of choices) {
+    const item = run.agents.find(a => a.agent_index === idx);
+    const name = agentTitle(item);
+    const column = document.createElement("article");
+    column.innerHTML = `<div class="pair-head"><h3 class="b3-heading">${escapeHtml(name)}</h3>
+      <button class="b3-btn b3-btn-raised inspect">Inspect</button>
+      <button class="b3-btn b3-btn-raised fork">Fork ×16</button></div>
+      <div class="pair-frame"><iframe sandbox="" title="${escapeHtml(name)}"></iframe></div>`;
+    column.querySelector("iframe").srcdoc = item.html;
+    column.querySelector(".inspect").onclick = () => {
+      comparison.close();
+      openPreviewModal(idx);
+    };
+    column.querySelector(".fork").hidden = run.mode === "example";
+    column.querySelector(".fork").onclick = () => {
+      comparison.close();
+      void launchForkFromTile(run.id, idx);
+    };
+    pair.append(column);
+    pairScale.observe(column.querySelector(".pair-frame"));
+  }
+  comparison.showModal();
 }
+
+comparison.addEventListener("close", () => {
+  pairScale.disconnect();
+  pair.replaceChildren();
+  choosing = false;
+  choices = [];
+  paintChoices();
+});
 
 function renderWallCards(run) {
   els.wallProgressPill.textContent = `${run.completed_count} / ${run.target_count} ready`;
   els.wallProgressPill.dataset.tone =
-    run.status === "completed" ? "success" : run.status === "failed" ? "error" : "brand";
+    run.status === "completed" ? "quiet" : run.status === "failed" ? "error" : "brand";
 
   if (
     els.designGrid.dataset.runId !== run.id ||
     els.designGrid.children.length !== run.agents.length
   ) {
+    state.visibility.disconnect();
+    state.tileResizeObserver.disconnect();
     els.designGrid.dataset.runId = run.id;
     els.designGrid.innerHTML = "";
     const frag = document.createDocumentFragment();
@@ -464,6 +678,8 @@ function buildDesignCardElement(run, agt) {
   const card = document.createElement("article");
   card.className = "design-card";
   card.tabIndex = 0;
+  card.setAttribute("role", "group");
+  card.setAttribute("aria-label", agt.mutation_label || agt.direction_name);
   card.dataset.agentIndex = String(agt.agent_index);
   card.dataset.ready = agt.status === "ready" && agt.html ? "true" : "false";
   card.dataset.topPick = agt.is_top_pick ? "true" : "false";
@@ -477,7 +693,6 @@ function buildDesignCardElement(run, agt) {
 
   card.innerHTML = `
     <div class="tile-viewport">
-      <iframe class="tile-iframe" sandbox="allow-same-origin" loading="eager" title="${escapeHtml(fullLabel)}" hidden></iframe>
       <div class="tile-skeleton">
         <div class="skel-top">
           <span class="skel-idx">${numStr}</span>
@@ -497,7 +712,7 @@ function buildDesignCardElement(run, agt) {
     </div>
     <div class="tile-footer">
       <div class="tile-footer-left" title="${escapeHtml(fullLabel)}">
-        <span class="tile-num">${numStr}</span>
+        <button class="tile-num agent-link" type="button" aria-haspopup="dialog" aria-label="Inspect agent ${numStr}">${numStr} ↗</button>
         <span class="tile-name">${escapeHtml(compactLabel)}</span>
       </div>
       <div class="tile-footer-right">
@@ -507,23 +722,31 @@ function buildDesignCardElement(run, agt) {
     </div>
   `;
 
+  if (run.mode === "example") {
+    card.querySelector(".tile-hover-chip-fork").remove();
+  }
   const vp = card.querySelector(".tile-viewport");
   observeTileViewport(vp);
 
   card.addEventListener("click", (e) => {
-    if (e.target.closest(".tile-hover-chip-fork")) {
+    if (!choosing && (e.target.closest(".agent-link") || card.dataset.ready !== "true")) {
+      inspectDesigner(agt.agent_index);
+      return;
+    }
+    if (!choosing && e.target.closest(".tile-hover-chip-fork")) {
       e.stopPropagation();
       void launchForkFromTile(run.id, agt.agent_index);
       return;
     }
     if (card.dataset.ready === "true") {
-      openPreviewModal(agt.agent_index);
+      selectDesign(agt.agent_index);
     }
   });
   card.addEventListener("keydown", (e) => {
-    if ((e.key === "Enter" || e.key === " ") && card.dataset.ready === "true") {
+    if (e.target !== card) return;
+    if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      openPreviewModal(agt.agent_index);
+      card.click();
     }
   });
 
@@ -538,6 +761,7 @@ function updateDesignCardElement(run, agt, animateReveal = false) {
   const card = els.designGrid.querySelector(`[data-agent-index="${agt.agent_index}"]`);
   if (!card) return;
 
+  if (designer.open && designer.dataset.index === String(agt.agent_index)) refreshDesigner();
   const phaseEl = card.querySelector(".skel-phase");
   const vmEl = card.querySelector(".skel-vm");
   const timeEl = card.querySelector(".tile-time");
@@ -567,18 +791,11 @@ function updateDesignCardElement(run, agt, animateReveal = false) {
 }
 
 function hydrateTileIframe(card, agt, animateReveal) {
-  const frame = card.querySelector(".tile-iframe");
-  const skel = card.querySelector(".tile-skeleton");
-  const vp = card.querySelector(".tile-viewport");
-  if (!frame) return;
-
-  frame.srcdoc = agt.html;
-  frame.hidden = false;
-  if (skel) skel.hidden = true;
+  const viewport = card.querySelector(".tile-viewport");
+  viewport.dataset.title = agt.mutation_label || agt.direction_name;
+  pendingHtml.set(viewport, agt.html);
+  state.visibility.observe(viewport);
   card.dataset.ready = "true";
-  if (vp && vp.clientWidth > 0) {
-    frame.style.transform = `scale(${vp.clientWidth / 1200})`;
-  }
   if (animateReveal) {
     card.classList.add("is-just-ready");
   }
@@ -669,7 +886,7 @@ async function startNewRun(input, presetId = null, count = state.selectedScale) 
   if (!trimmed) return;
 
   stopActiveStream();
-  setBusyUi(true, `Launching ${count + 1} VMs…`);
+  setBusyUi(true, state.meta?.demo_mode ? "Simulating…" : `Launching ${count + 1} VMs…`);
 
   try {
     const res = await fetch("/api/runs", {
@@ -682,6 +899,7 @@ async function startNewRun(input, presetId = null, count = state.selectedScale) 
       throw new Error(err.detail || "Launch failed");
     }
     const { run } = await res.json();
+    closePreviewModal();
     state.originalRun = run;
     state.forkedRun = null;
     state.activeView = "original";
@@ -695,6 +913,7 @@ async function startNewRun(input, presetId = null, count = state.selectedScale) 
 }
 
 async function launchForkFromTile(parentRunId, agentIndex) {
+  if (els.btnLaunch.disabled || !state.originalRun) return;
   closePreviewModal();
   stopActiveStream();
   setBusyUi(true, "Forking ×16 VMs…");
@@ -836,7 +1055,7 @@ function attachRunStream(runId, slot) {
     const idx = run.agents.findIndex((a) => a.agent_index === updated.agent_index);
     if (idx !== -1) run.agents[idx] = updated;
     run.completed_count = data.payload.completed_count;
-    setLiveStatus("live", `${run.completed_count}/${run.target_count} websites live`);
+    setLiveStatus("live", `${run.completed_count}/${run.target_count} designs ready`);
     if (getDisplayedRun()?.id === run.id) {
       const node = els.burstNodes.querySelector(`[data-index="${updated.agent_index}"]`);
       if (node) node.dataset.state = "ready";
@@ -859,7 +1078,7 @@ function attachRunStream(runId, slot) {
     const finalRun = getSlotRun();
     if (finalRun) {
       const sec = finalRun.total_ms ? (finalRun.total_ms / 1000).toFixed(1) : "0.0";
-      setLiveStatus("live", `Done · ${finalRun.completed_count}/${finalRun.target_count} in ${sec}s`);
+      setLiveStatus("live", `Done in ${sec}s`);
     }
     renderFullView();
     void refreshHistoryList();
@@ -894,9 +1113,12 @@ function stopActiveStream() {
 
 function setBusyUi(busy, label = null) {
   els.btnLaunch.disabled = busy;
+  els.btnHistory.disabled = busy;
+  els.btnForkWinner.disabled = busy;
+  document.body.classList.toggle("running", busy);
   els.btnLaunchLabel.textContent = busy
     ? label || `Launching ${state.selectedScale + 1} VMs…`
-    : `Launch ${state.selectedScale} Designers`;
+    : `Generate ${state.selectedScale} designs`;
 }
 
 function setLiveStatus(tone, text) {
@@ -905,6 +1127,61 @@ function setLiveStatus(tone, text) {
 }
 
 // ── Full-Screen Live Preview Modal ────────────────────────────────────────────
+// The same inspector is available before an output exists and after verification.
+const designer = document.getElementById("designer");
+const designerFacts = document.getElementById("designer-facts");
+function inspectDesigner(index) {
+  const run = getDisplayedRun();
+  const agent = run?.agents.find(a => a.agent_index === index);
+  if (!agent) return;
+  const { direction, recipe } = agentDirection(agent);
+  const spec = agent.spec;
+  const demo = run.mode === "demo";
+  const ms = n => n == null ? "" : `${Math.round(n)} ms`;
+  const rows = [
+    ["Request", run.input], ["Direction", direction?.brief], ["Variation", recipe?.instruction],
+    ["Status", run.mode === "example" ? "Example · No run" : [demo ? "Simulation" : run.model, statusLabel(agent.status), ms(agent.total_ms)].filter(Boolean).join(" · ")],
+    ["Issue", agent.error_message], ["Headline", spec?.headline], ["Supporting copy", spec?.subheadline],
+    ["Actions", spec && [spec.cta_primary, spec.cta_secondary].join(" · ")],
+    ["Inference", ms(agent.infer_ms)], ["Verification", ms(agent.exec_ms)],
+    ["Tokens", !demo && agent.prompt_tokens ? `${agent.prompt_tokens} in · ${agent.completion_tokens} out` : ""],
+    ["Page", agent.byte_size ? `${(agent.byte_size/1024).toFixed(1)} KB · ${agent.svg_count} SVG · ${agent.broken_img_count} broken images` : ""],
+    ["Sandbox", agent.sandbox_id], ["SHA-256", agent.sha256],
+  ];
+  designer.dataset.index = String(index);
+  designer.dataset.run = run.id;
+  document.getElementById("designer-title").textContent = agentTitle(agent);
+  designerFacts.replaceChildren();
+  const metrics = document.getElementById("designer-metrics");
+  metrics.replaceChildren();
+  if (!designer.open) document.getElementById("designer-run").open = false;
+  for (const [key, value] of rows) {
+    if (!value) continue;
+    const term = document.createElement("dt");
+    const detail = document.createElement("dd");
+    term.textContent = key;
+    detail.textContent = value;
+    const target = ["Inference", "Verification", "Tokens", "Page", "Sandbox", "SHA-256"].includes(key) ? metrics : designerFacts;
+    target.append(term, detail);
+  }
+  document.getElementById("designer-run").hidden = !metrics.childElementCount;
+  const preview = document.getElementById("designer-preview");
+  preview.hidden = !agent.html || !els.previewModal.hidden;
+  preview.onclick = () => { designer.close(); openPreviewModal(index); };
+  if (!designer.open) designer.showModal();
+}
+
+document.getElementById("btn-designer").onclick = () => inspectDesigner(state.modalAgentIndex);
+function refreshDesigner() {
+  if (!designer.open) return;
+  if (designer.dataset.run !== getDisplayedRun()?.id) designer.close();
+  else inspectDesigner(Number(designer.dataset.index));
+}
+
+function releaseExampleLink() {
+  if (els.btnDownloadHtml.protocol === "blob:") URL.revokeObjectURL(els.btnDownloadHtml.href);
+}
+
 function openPreviewModal(agentIndex) {
   const run = getDisplayedRun();
   if (!run) return;
@@ -918,28 +1195,58 @@ function openPreviewModal(agentIndex) {
     ? `${agt.mutation_label} · ${agt.direction_name}`
     : agt.direction_name;
   els.modalHeadlineSub.textContent = agt.spec?.headline || run.display_title;
-  els.modalScorePill.textContent =
-    agt.score !== null ? `${agt.is_top_pick ? "★ " : ""}${agt.score.toFixed(1)}` : "Verified";
+  els.modalScorePill.textContent = run.mode === "example" ? "Example" : agt.rank ? `Rank ${agt.rank}` : statusLabel(agt.status);
   els.modalIframe.srcdoc = agt.html;
-  els.btnDownloadHtml.href = `/api/runs/${encodeURIComponent(run.id)}/agents/${agt.agent_index}/html?download=1`;
+  releaseExampleLink();
+  const example = run.mode === "example";
+  els.btnForkWinner.hidden = example;
+  compareExample.hidden = !example;
+  document.getElementById("btn-designer").textContent = example ? "Details" : "Agent";
+  els.btnDownloadHtml.download = example ? `fog-house-${agt.direction_id}.html` : "";
+  els.btnDownloadHtml.href = example
+    ? URL.createObjectURL(new Blob([agt.html], {type:"text/html;charset=utf-8"}))
+    : `/api/runs/${encodeURIComponent(run.id)}/agents/${agt.agent_index}/html?download=1`;
   els.copyHtmlLabel.textContent = "Copy HTML";
 
   const kb = (agt.byte_size / 1024).toFixed(1);
-  els.modalProofLine.textContent = `Verified in Firecracker ${agt.sandbox_id || "microVM"} · ${kb} KB · ${agt.svg_count} inline SVG · ${agt.broken_img_count} broken imgs · SHA ${agt.sha256 ? agt.sha256.slice(0, 12) : "—"}`;
+  els.modalProofLine.textContent = example ? `Example design · ${kb} KB`
+    : run.mode === "demo" ? `Simulated run · ${kb} KB`
+    : `${kb} KB · ${agt.svg_count} inline SVG · SHA ${agt.sha256 ? agt.sha256.slice(0, 12) : "—"}`;
 
-  setModalViewport("desktop");
+  if (els.previewModal.hidden) setModalViewport(matchMedia("(max-width:640px)").matches ? "mobile" : "desktop");
+  if (els.previewModal.hidden) state.returnTo = document.activeElement;
   els.previewModal.hidden = false;
+  document.querySelector(".studio-shell").inert = true;
+  els.btnModalClose.focus();
   document.body.style.overflow = "hidden";
 }
 
 function closePreviewModal() {
+  if (els.previewModal.hidden) return;
   els.previewModal.hidden = true;
+  document.querySelector(".studio-shell").inert = false;
+  state.returnTo?.focus({preventScroll:true});
   document.body.style.overflow = "";
   state.modalAgentIndex = null;
+  releaseExampleLink();
 }
+
+// Keep the desktop layout available on a phone even when the dialog is narrow.
+function fitPreview() {
+  const wrap = els.modalIframeWrap;
+  if (!wrap.clientWidth) return;
+  const scale = wrap.dataset.viewport === "desktop" && wrap.clientWidth < 960 ? wrap.clientWidth / 1200 : 1;
+  const frame = els.modalIframe;
+  wrap.style.maxHeight = scale === 1 ? "" : `${Math.ceil(scale * 855)}px`;
+  frame.style.width = scale === 1 ? "100%" : "1200px";
+  frame.style.height = scale === 1 ? "100%" : `${100 / scale}%`;
+  frame.style.transform = `scale(${scale})`;
+}
+new ResizeObserver(fitPreview).observe(els.modalIframeWrap);
 
 function setModalViewport(mode) {
   els.modalIframeWrap.dataset.viewport = mode;
+  fitPreview();
   const isDesk = mode === "desktop";
   els.btnVpDesktop.classList.toggle("active", isDesk);
   els.btnVpDesktop.setAttribute("aria-pressed", String(isDesk));
@@ -976,7 +1283,7 @@ async function refreshHistoryList() {
 
 function renderHistoryModalList() {
   if (state.runsHistory.length === 0) {
-    els.historyList.innerHTML = `<div class="b3-well">No saved runs yet. Launch a 36 or 64-designer swarm above!</div>`;
+    els.historyList.innerHTML = `<div class="b3-well">No saved runs yet. Generate designs to save your first run.</div>`;
     return;
   }
   els.historyList.innerHTML = "";
@@ -1028,14 +1335,13 @@ async function loadPersistedRun(runId) {
       state.originalRun = run;
       state.forkedRun = null;
       state.activeView = "original";
-      els.promptInput.value = run.input;
-      highlightActivePreset(run.preset_id);
-      if (run.target_count === 16 || run.target_count === 36 || run.target_count === 64) {
-        setSelectedScale(run.target_count);
-      }
     }
+    const original = state.originalRun || run;
+    els.promptInput.value = original.input;
+    highlightActivePreset();
+    if ([16, 36, 64].includes(original.target_count)) setSelectedScale(original.target_count);
     const sec = run.total_ms ? `${(run.total_ms / 1000).toFixed(1)}s` : run.status;
-    setLiveStatus("live", `Loaded · ${run.completed_count}/${run.target_count} in ${sec}`);
+    setLiveStatus("live", `Saved · ${sec}`);
     renderFullView();
   } catch {
     // ignore
@@ -1091,12 +1397,21 @@ function bindEvents() {
   els.btnDensityCinema.addEventListener("click", () => setDensityMode("cinema"));
   els.btnDensityDetail.addEventListener("click", () => setDensityMode("detail"));
 
+  els.promptInput.addEventListener("input", highlightActivePreset);
+  els.promptInput.addEventListener("keydown", e => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      if (!els.btnLaunch.disabled) els.launchForm.requestSubmit();
+    }
+  });
+
   els.launchForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const val = els.promptInput.value.trim();
     if (!val) return;
-    highlightActivePreset(null);
-    void startNewRun(val, null, state.selectedScale);
+    const presetId = state.meta.presets.find(p => p.input === val)?.id ?? null;
+    highlightActivePreset();
+    void startNewRun(val, presetId, state.selectedScale);
   });
 
   els.tabOriginal.addEventListener("click", () => {
@@ -1158,7 +1473,10 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (e) => {
+    if (designer.open) return;
     if (e.key === "Escape") {
+      if (comparison.open) return;
+      if (choosing) compare.click();
       if (!els.previewModal.hidden) closePreviewModal();
       if (!els.historyModal.hidden) els.historyModal.hidden = true;
     } else if (!els.previewModal.hidden && e.key === "ArrowRight") {
@@ -1175,12 +1493,16 @@ async function boot() {
   bindEvents();
   setSelectedScale(36);
 
-  const [metaRes, runsRes] = await Promise.all([
+  const [metaRes, runsRes, exampleRes] = await Promise.all([
     fetch("/api/meta"),
     fetch("/api/runs?limit=25"),
+    fetch("/api/example").catch(() => null),
   ]);
+  if (exampleRes?.ok) state.example = await exampleRes.json();
   if (metaRes.ok) {
     state.meta = await metaRes.json();
+    document.body.classList.toggle("offline", Boolean(state.meta.demo_mode));
+    if (!state.meta.demo_mode && !els.btnLaunch.disabled) setLiveStatus("live", "Live mode");
     renderPresets();
   }
   if (runsRes.ok) {
@@ -1189,18 +1511,10 @@ async function boot() {
     els.historyCount.textContent = String(state.runsHistory.length);
     renderHistoryModalList();
 
-    // Auto-load the latest completed 36-site Cinema Wall (or 64 Mega / 16 fallback)
-    const latestWall =
-      state.runsHistory.find((r) => r.kind === "swarm36" && r.status === "completed") ||
-      state.runsHistory.find((r) => r.kind === "swarm64" && r.status === "completed") ||
-      state.runsHistory.find((r) => r.status === "completed");
-    if (latestWall) {
-      await loadPersistedRun(latestWall.id);
-      return;
-    }
   }
 
-  renderIdleCatalog();
+  // Saved runs stay in Runs. A shared deployment always opens with the same brief.
+  renderFullView();
 }
 
-void boot();
+void boot().catch(() => setLiveStatus("error", "Unable to load designs. Refresh to retry."));

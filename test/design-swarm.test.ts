@@ -322,3 +322,280 @@ test("wave failure destroys parent and already-forked VMs with zero leaks", asyn
 
   db.close();
 });
+
+test("simultaneous runs share VM and inference budgets and retry failed child cleanup", async () => {
+  const { db, config } = makeTestHarness();
+  const live = new Set<string>();
+  let peak = 0;
+  let calls = 0;
+  let peakCalls = 0;
+  let retriedId: string | null = null;
+
+  class MeasuredClient extends DemoB3IQClient {
+    override async createSandbox(params: Parameters<DemoB3IQClient["createSandbox"]>[0]) {
+      const result = await super.createSandbox(params);
+      live.add(result.sandbox.id);
+      peak = Math.max(peak, live.size);
+      return result;
+    }
+    override async forkSandbox(id: string, count: number) {
+      const result = await super.forkSandbox(id, count);
+      for (const child of result.sandboxes) live.add(child.id);
+      peak = Math.max(peak, live.size);
+      return result;
+    }
+    override async chatCompletion(params: Parameters<DemoB3IQClient["chatCompletion"]>[0]) {
+      peakCalls = Math.max(peakCalls, ++calls);
+      try {
+        return await super.chatCompletion(params);
+      } finally {
+        calls--;
+      }
+    }
+    override async deleteSandbox(id: string) {
+      if (!retriedId) {
+        retriedId = id;
+        throw new Error("transient deletion failure");
+      }
+      live.delete(id);
+      return super.deleteSandbox(id);
+    }
+  }
+
+  const engine = new DesignSwarmOrchestrator(
+    { ...config, inferConcurrency: 6 }, db, new MeasuredClient({ delayMs: 1 }),
+  );
+  try {
+    const runs = [36, 64, 16].map((count) => engine.launchRun({ count, input: "stripe.com" }));
+    const finished = await Promise.all(runs.map((r) => r.completion));
+    assert.equal(peakCalls, 6);
+    assert.ok(peak <= 19, `observed ${peak} live VMs`);
+    assert.ok(retriedId);
+    assert.equal(live.size, 0);
+    assert.equal(engine.activeSandboxCount, 0);
+    for (const result of finished) {
+      assert.equal(result.status, "completed");
+      assert.equal(result.completed_count, result.target_count);
+      assert.equal(result.vms_cleaned, result.target_count + 1);
+      assert.deepEqual(db.getRun(result.id), result);
+    }
+  } finally {
+    await engine.shutdown();
+    db.close();
+  }
+});
+
+test("seeding overlaps model calls, while verification still waits for the seeded VM", async () => {
+  const { db, config } = makeTestHarness();
+  const firstInference = Promise.withResolvers<void>();
+  let seedWritten = false;
+  let overlap = false;
+  let earlyFork = false;
+  class SeedClient extends DemoB3IQClient {
+    override async writeFile(id: string, path: string, data: string) {
+      if (path.endsWith("verify_site.py")) {
+        await firstInference.promise;
+        seedWritten = true;
+      }
+      return super.writeFile(id, path, data);
+    }
+    override async chatCompletion(params: Parameters<DemoB3IQClient["chatCompletion"]>[0]) {
+      if (!seedWritten) overlap = true;
+      firstInference.resolve();
+      return super.chatCompletion(params);
+    }
+    override async forkSandbox(id: string, count: number) {
+      if (!seedWritten) earlyFork = true;
+      return super.forkSandbox(id, count);
+    }
+  }
+  const timeout = setTimeout(() => firstInference.resolve(), 1000);
+  try {
+    const engine = new DesignSwarmOrchestrator(config, db, new SeedClient({ delayMs: 1 }));
+    const result = await engine.launchRun({ input: "A travel journal", count: 16 }).completion;
+    assert.equal(result.status, "completed");
+    assert.equal(overlap, true);
+    assert.equal(earlyFork, false);
+  } finally {
+    clearTimeout(timeout);
+    db.close();
+  }
+});
+
+test("a late sibling fork is drained before failure is published", async () => {
+  const { db, config } = makeTestHarness();
+  const deleted: string[] = [];
+  let forks = 0;
+  class DelayedClient extends DemoB3IQClient {
+    override async forkSandbox(id: string, count: number) {
+      if (++forks === 2) throw new B3IQError(400, "invalid_request", "fatal fork error");
+      // Simulate a gateway that already committed a fork before cancellation.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return super.forkSandbox(id, count);
+    }
+    override async deleteSandbox(id: string) {
+      deleted.push(id);
+      return super.deleteSandbox(id);
+    }
+  }
+  const engine = new DesignSwarmOrchestrator(config, db, new DelayedClient({ delayMs: 1 }));
+  try {
+    const { run, completion } = engine.launchRun({ input: "stripe.com", count: 64 });
+    const events: string[] = [];
+    const unsub = engine.subscribe(run.id, (event) => events.push(event.type));
+    const failed = await completion;
+    unsub();
+    assert.equal(failed.status, "failed");
+    assert.equal(forks, 2);
+    assert.equal(failed.vms_spawned, 9);
+    assert.equal(failed.vms_cleaned, 9);
+    assert.equal(deleted.length, 9);
+    assert.equal(new Set(deleted).size, 9);
+    assert.equal(events.at(-1), "run_error");
+    assert.equal(events.includes("agent_done"), false);
+    assert.equal(engine.activeSandboxCount, 0);
+    const next = await engine.launchRun({ input: "stripe.com", count: 36 }).completion;
+    assert.equal(next.completed_count, 36);
+  } finally {
+    await engine.shutdown();
+    db.close();
+  }
+});
+
+test("one slow designer per wave does not stall the next wave", async () => {
+  const { db, config } = makeTestHarness();
+  const slow = Promise.withResolvers<void>();
+  let calls = 0;
+  let forks = 0;
+  let stalled = false;
+  class UnevenClient extends DemoB3IQClient {
+    override async chatCompletion(params: Parameters<DemoB3IQClient["chatCompletion"]>[0]) {
+      // Hold one response in each of the first two 9-child waves.
+      if ([1, 10].includes(++calls)) await slow.promise;
+      return super.chatCompletion(params);
+    }
+    override async forkSandbox(id: string, count: number) {
+      if (++forks === 3) slow.resolve();
+      return super.forkSandbox(id, count);
+    }
+  }
+  const timeout = setTimeout(() => {
+    stalled = true;
+    slow.resolve();
+  }, 1500);
+  try {
+    const engine = new DesignSwarmOrchestrator(config, db, new UnevenClient({ delayMs: 1 }));
+    const run = await engine.launchRun({ input: "stripe.com", count: 36 }).completion;
+    assert.equal(stalled, false);
+    assert.equal(run.vms_cleaned, 37);
+    assert.equal(run.completed_count, 36);
+    assert.equal(run.fork_batches.length, 4);
+  } finally {
+    clearTimeout(timeout);
+    db.close();
+  }
+});
+
+test("shutdown cancels queued runs and backoff without new forks or leftover children", async () => {
+  const { db, config } = makeTestHarness();
+  const attempted = Promise.withResolvers<void>();
+  let parents = 0;
+  let forks = 0;
+  class BusyClient extends DemoB3IQClient {
+    override async createSandbox(params: Parameters<DemoB3IQClient["createSandbox"]>[0]) {
+      parents++;
+      return super.createSandbox(params);
+    }
+    override async forkSandbox(_id: string, _count: number): Promise<never> {
+      forks++;
+      attempted.resolve();
+      throw new B3IQError(429, "concurrency_limited", "org limit reached");
+    }
+  }
+
+  const engine = new DesignSwarmOrchestrator(config, db, new BusyClient({ delayMs: 2 }));
+  try {
+    const requests = [36, 36, 64].map((count) => engine.launchRun({ input: "stripe.com", count }));
+    await attempted.promise;
+    const started = forks;
+    await engine.shutdown();
+    const results = await Promise.all(requests.map((r) => r.completion));
+    assert.equal(forks, started);
+    assert.equal(parents, 2);
+    assert.equal(engine.activeSandboxCount, 0);
+    assert.equal(engine.runningRunCount, 0);
+    assert.ok(results.every((r) => r.status === "failed" && r.vms_cleaned === r.vms_spawned));
+  } finally {
+    db.close();
+  }
+});
+
+test("custom briefs and all 16 forks preserve a multi-word brand and the user's offer", async () => {
+  const { db, orchestrator } = makeTestHarness();
+  try {
+    const input = "Fog House: single origin coffee subscriptions for remote teams";
+    const first = await orchestrator.launchRun({ input, count: 16 }).completion;
+    const variations = await orchestrator.launchForkWinner(first.id, 0).completion;
+    for (const run of [first, variations]) {
+      assert.equal(run.completed_count, 16);
+      assert.equal(new Set(run.agents.map(a => a.spec?.headline)).size, 16);
+      for (const agent of run.agents) {
+        assert.equal(agent.spec?.brand_name, "Fog House");
+        assert.match(agent.spec!.subheadline, /coffee subscriptions for remote teams/i);
+        assert.ok(agent.html?.includes("Fog House"));
+        assert.doesNotMatch(agent.html!, /stripe\.com|^Stripe\b/i);
+      }
+    }
+  } finally {
+    db.close();
+  }
+});
+
+test("a colon in a catalog pitch does not override the catalog identity", () => {
+  const preset = PRESETS.find(p => p.kind === "pitch")!;
+  const spec = buildDefaultSpec(ART_DIRECTIONS[0], {
+    input: preset.input, inputKind: preset.kind, brandName: preset.brand_name,
+    displayTitle: preset.label, scrape: null, fallbackExcerpt: preset.fallback_excerpt,
+  });
+  assert.equal(spec.brand_name, preset.brand_name);
+  assert.match(JSON.stringify(spec), /JFK|Manhattan/);
+});
+
+test("an aircraft cabin keeps the air taxi art", () => {
+  const preset = PRESETS.find(p => p.kind === "pitch")!;
+  const dir = ART_DIRECTIONS[1];
+  const spec = buildDefaultSpec(dir, {
+    input: preset.input, inputKind: preset.kind, brandName: preset.brand_name,
+    displayTitle: preset.label, scrape: null, fallbackExcerpt: preset.fallback_excerpt,
+  });
+  assert.match(compileDesignHtml(spec, dir).html, /Electric flight over the city/);
+});
+
+test("the example gallery contains six portable HTML documents and never starts a run", async () => {
+  const { app, db, orchestrator } = makeTestHarness();
+  try {
+    const response = await app.request("/api/example");
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    const example = JSON.parse(body) as {
+      mode: string; input: string; agents: {html: string; direction_id: string; status: string}[];
+    };
+    assert.equal(example.mode, "example");
+    assert.match(example.input, /^Fog House:/);
+    assert.equal(example.agents.length, 6);
+    assert.equal(new Set(example.agents.map(a => a.direction_id)).size, 6);
+    assert.equal(body.match(/data:image\/webp;base64,/g)?.length, 1);
+    assert.ok(Buffer.byteLength(body) < 200_000);
+    for (const agent of example.agents) {
+      assert.equal(agent.status, "ready");
+      assert.match(agent.html, /<h1>/);
+      assert.doesNotMatch(agent.html, /<script|<iframe|<img|url\(https?:/i);
+    }
+    assert.equal((await (await app.request("/api/example")).text()), body);
+    assert.equal(db.countRuns(), 0);
+    assert.equal(orchestrator.runningRunCount, 0);
+    assert.equal(orchestrator.activeSandboxCount, 0);
+  } finally {
+    db.close();
+  }
+});

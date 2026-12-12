@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type {
   AgentDesignRecord,
   AgentStatus,
@@ -18,6 +18,7 @@ import type {
 export class DesignSwarmDB {
   readonly dbPath: string;
   readonly #db: DatabaseSync;
+  readonly #updates = new Map<string, StatementSync>();
   #closed = false;
 
   constructor(dbPath: string) {
@@ -176,8 +177,7 @@ export class DesignSwarmDB {
       )
     `);
 
-    this.#db.exec("BEGIN");
-    try {
+    this.transaction(() => {
       insertRunStmt.run(
         run.id,
         run.kind,
@@ -249,11 +249,31 @@ export class DesignSwarmDB {
           a.finished_at,
         );
       }
+    });
+  }
+
+  // Publish each related set of synchronous writes together. Callers emit
+  // progress only after commit so a concurrent snapshot sees the same state.
+  transaction(write: () => void): void {
+    this.#db.exec("BEGIN");
+    try {
+      write();
       this.#db.exec("COMMIT");
-    } catch (err) {
+    } catch (error) {
       this.#db.exec("ROLLBACK");
-      throw err;
+      throw error;
     }
+  }
+
+  #updateStatement(sql: string): StatementSync {
+    let stmt = this.#updates.get(sql);
+    if (!stmt) {
+      // SQL only depends on patch keys, never on a run/agent ID or its HTML.
+      if (this.#updates.size >= 24) this.#updates.clear();
+      stmt = this.#db.prepare(sql);
+      this.#updates.set(sql, stmt);
+    }
+    return stmt;
   }
 
   updateRun(
@@ -323,7 +343,7 @@ export class DesignSwarmDB {
 
     if (sets.length === 0) return;
     values.push(id);
-    this.#db.prepare(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    this.#updateStatement(`UPDATE runs SET ${sets.join(", ")} WHERE id = ?`).run(...values);
   }
 
   updateAgent(
@@ -383,7 +403,23 @@ export class DesignSwarmDB {
 
     if (sets.length === 0) return;
     values.push(id);
-    this.#db.prepare(`UPDATE agents SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    this.#updateStatement(`UPDATE agents SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+  }
+
+  // Forking needs a single winning spec. Avoid loading and parsing all of a
+  // run's rendered documents when the user selects one tile.
+  getForkSource(runId: string, index: number) {
+    const row = this.#db.prepare("SELECT * FROM runs WHERE id = ?").get(runId);
+    if (!row) return null;
+    const agent = this.#db.prepare(
+      "SELECT direction_id, direction_name, spec_json FROM agents WHERE run_id = ? AND agent_index = ?",
+    ).get(runId, index);
+    return {
+      run: hydrateRun(row, []),
+      direction_id: String(agent?.direction_id ?? ""),
+      direction_name: String(agent?.direction_name ?? ""),
+      spec: safeJson<DesignSpec>(agent?.spec_json),
+    };
   }
 
   getRun(id: string): DesignRunRecord | null {

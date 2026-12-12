@@ -26,6 +26,25 @@ const STATIC_FILES: Record<string, { file: string; contentType: string; binary?:
   "/geist-mono.woff2": { file: "geist-mono.woff2", contentType: "font/woff2", binary: true },
 };
 
+// This wall is compiled once, without inference, a persisted run or a sandbox.
+function exampleWall() {
+  const input = "Fog House: single-origin coffee subscriptions for remote teams";
+  const agents = [2, 4, 1, 9, 7, 0].map((index, agent_index) => {
+    const direction = ART_DIRECTIONS[index]!;
+    const spec = buildDefaultSpec(direction, {
+      input, inputKind: "pitch", brandName: "Fog House", displayTitle: "Fog House",
+      scrape: null, fallbackExcerpt: "",
+    });
+    return {
+      agent_index, direction_id: direction.id, direction_name: direction.name,
+      direction_category: direction.category, status: "ready", spec,
+      ...compileDesignHtml(spec, direction),
+    };
+  });
+  return { id: "example-fog-house", status: "completed", mode: "example", input,
+    display_title: "Fog House", target_count: agents.length, completed_count: agents.length, agents };
+}
+
 export interface AppDependencies {
   config: AppConfig;
   db: DesignSwarmDB;
@@ -59,6 +78,9 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
     );
   });
 
+  const examples = JSON.stringify(exampleWall());
+  app.get("/api/example", c => c.body(examples, 200, { "Content-Type": "application/json" }));
+
   app.get("/api/meta", (c) => {
     return c.json({
       app: "b3-design-swarm",
@@ -77,6 +99,8 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
         category: d.category,
         tone: d.tone,
         brief: d.brief,
+        theme: d.theme,
+        layout: d.layout,
       })),
       mutations: MUTATION_RECIPES,
     });

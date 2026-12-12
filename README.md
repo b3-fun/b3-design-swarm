@@ -1,6 +1,6 @@
-<p align="center">
-  <img src="./assets/hero-banner.png" alt="Design Swarm on B3IQ" width="880" />
-</p>
+# Design Swarm
+
+**Which homepage fits a coffee subscription for remote teams?** Open **Compare** and choose two Fog House designs. See how the photography, type and layout change the same pitch. **Download both** saves a single HTML comparison you can share.
 
 <p align="center">
   <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-design-swarm">
@@ -20,80 +20,45 @@
 </p>
 
 <p align="center">
-  <a href="https://design-swarm.b3iq.app"><b>Live App</b></a> &middot;
-  <a href="#live-walkthrough">Demo</a> &middot;
-  <a href="#architecture">Architecture</a> &middot;
-  <a href="#b3iq-vs-diy-stack">B3IQ vs. DIY</a> &middot;
-  <a href="#quickstart">Quickstart</a> &middot;
-  <a href="https://b3iq.org/platform/templates">All Templates</a>
+  <img src="./assets/preview.png" alt="Six Fog House example homepages, from a photographic coffee subscription shop to a graphic editorial design" width="1040" />
 </p>
 
-36 live AI designers (`64 Mega` mode runs 65 Firecracker VMs) scrape any website or startup pitch and stream working, standalone HTML/SVG redesigns onto a 6×6 Cinema Wall in ~5 seconds for `$0.005`. Click any tile to inspect desktop/mobile views, download clean HTML, or COW-fork the winner into 16 new variations in ~3 seconds.
+## From brief to shortlist
 
-<p align="center">
-  <img src="./assets/preview.png" alt="Design Swarm on B3IQ — 6×6 Cinema Wall of 36 live AI websites built across 37 Firecracker microVMs" width="880" />
-</p>
+1. Explore the six built-in examples without starting a generation run. Open a design to inspect its desktop and mobile layouts.
+2. Enter a short brief or public website URL. Choose **16**, **36** or **64** designs and select **Generate**. Open **Agent** on a generated design to inspect how it was made.
+3. Select **Compare** and pick any two ready designs after the run finishes. Use **Inspect** to examine one at full size. Copy or download its HTML.
+4. Choose **Fork ×16** on a generated design to explore variations of that direction. Switch between the original designs and the variations to compare them.
 
-## Live Walkthrough
+## Run locally
 
-<p align="center">
-  <img src="./assets/demo.gif" alt="Design Swarm animated walkthrough on design-swarm.b3iq.app" width="880" />
-</p>
-
-<p align="center"><em>Streaming 36 live websites, inspecting desktop/mobile previews, and forking a winner 16 ways on design-swarm.b3iq.app.</em></p>
-
-## Architecture
-
-<p align="center">
-  <img src="./assets/architecture.png" alt="Design Swarm B3IQ architecture" width="880" />
-</p>
-
-<p align="center"><em>Overlaps Vision scraping with 4×9 / 8×8 Firecracker COW waves and 16-wide inference; 100% of VMs tear down in finally.</em></p>
-
-## B3IQ vs. DIY Stack
-
-<p align="center">
-  <img src="./assets/stack-comparison.png" alt="B3IQ vs. DIY Stack — Design Swarm" width="880" />
-</p>
-
-<p align="center"><em>Live measured timings on <a href="https://design-swarm.b3iq.app"><code>design-swarm.b3iq.app</code></a> vs estimated stitched cloud baselines. Full benchmark suite and raw JSON in <a href="https://github.com/b3-fun/b3-platform-benchmarks">b3-fun/b3-platform-benchmarks</a>.</em></p>
-
-<details>
-<summary><strong>View measured swarm vs. legacy cloud breakdown</strong></summary>
-
-<br/>
-
-| Scale & Workload | B3IQ Unified (`1 b3iq.yaml`) | Legacy Cloud Est. (4 vendors · 4 keys) | Advantage |
-| :--- | :--- | :--- | :--- |
-| **36-Site Cinema Wall (`stripe.com`)** | **`4.6 – 5.6 s` · `$0.0048`** (`37/37` VMs) | ~3.5 min · ~$0.95 | **~38× faster · ~190× cheaper** |
-| **64-Site Mega Wall (`linear.app`)** | **`7.9 – 9.2 s` · `$0.0079`** (`65/65` VMs) | ~6.3 min · ~$1.65 | **~44× faster · ~210× cheaper** |
-| **Fork Winner -> 16 Variations** | **`1.8 – 3.5 s` · `$0.0022`** (`17/17` VMs) | ~95 s · ~$0.45 | **~30× faster · ~200× cheaper** |
-
-</details>
-
-## Quickstart
+From the repository root with Node.js 22.18 or newer, run
 
 ```bash
-# Deploy directly from GitHub on B3IQ (zero secrets required)
-npx b3iq deploy https://github.com/b3-fun/b3-design-swarm
-
-# Local tests & offline demo
-npm install && npm run typecheck && npm test
-DEMO_MODE=1 npm start   # http://localhost:8000
+npm ci
+npm test
+npm run typecheck
+HOST=127.0.0.1 DATA_DIR=./data/demo npm run demo
 ```
 
-<details>
-<summary><strong>Scales, Fork Winner ×16 & API</strong></summary>
+Open [localhost:8000](http://127.0.0.1:8000). Demo mode simulates generation and sandbox activity. The resulting HTML previews and downloads work locally. The Fog House gallery is available in both demo and live mode.
 
-<br/>
+## Run live
 
-- **3 scales:** `16` (4×4), **`36 Wall`** (6×6 default, 37 VMs), and **`64 Mega`** (8×8, 65 VMs) spanning 20 distinct layouts, 20 parametric inline SVG motifs, and 64 curated typography/palette systems.
-- **Fork Winner ×16:** Click any tile to inspect desktop/mobile previews and fork 16 mutated variations across 17 real Firecracker VMs (`POST /api/runs/:id/fork-winner`) in `~1.8–3.5 s`.
-- **Endpoints:** `GET /healthz`, `GET /api/meta`, `POST /api/runs`, `GET /api/runs/:id/events` (SSE), `POST /api/runs/:id/fork-winner`, `GET /api/runs/:id/agents/:index/html`, `POST /api/eval`.
-- **Verification & CI evals:** Every generated HTML artifact is kernel-verified with SHA-256 digests inside its Firecracker VM; `b3iq.yaml` runs `evals/cases.jsonl`.
+Deploy [b3iq.yaml](./b3iq.yaml) with B3IQ inference, Vision and sandbox access. URL briefs use Vision to extract page context. If retrieval fails, the run can continue with the available brief. Review the copy and imagery before publishing.
 
-</details>
+- **Generation** — The service combines model output with built-in layouts and artwork. It prepares a parent sandbox and processes designs in waves. The number you select is the target design count. Available capacity affects completion time.
+- **Settings** — `B3IQ_MODEL` defaults to `b3os/default`. `INFER_CONCURRENCY` controls simultaneous model requests, up to 16. Live generation and forking consume credits.
+- **Storage** — Runs are shared on the default public service. Its SQLite database lives in `/tmp/design-swarm-data` and can disappear when the service is replaced. Mount a persistent volume and set `DATA_DIR` to its path to retain history. Use public inputs or restrict access.
+
+For a local live run, unset `DEMO_MODE`, configure `B3IQ_API_URL` and supply `B3IQ_API_KEY` as a secret if your gateway requires it. Use `HOST=127.0.0.1 DATA_DIR=./data/live npm start` to keep live history separate.
+
+## API
+
+- Open the built-in gallery with `GET /api/example`.
+- Send `{"input":"Coffee subscriptions for remote teams","count":16}` to `POST /api/runs`. Input is limited to 320 characters.
+- Follow `GET /api/runs/:id/events` and retrieve a design with `GET /api/runs/:id/agents/:index/html`.
 
 ---
 
-Apache-2.0 · Built on [B3IQ](https://b3iq.org) · [Browse all templates](https://b3iq.org/platform/templates)
+[Apache 2.0](./LICENSE) · [B3IQ](https://b3iq.org) · [Browse templates](https://b3iq.org/platform/templates)

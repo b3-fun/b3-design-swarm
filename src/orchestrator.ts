@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { B3IQError, estimateRunCostUsd, roundMs } from "./b3iq.ts";
 import type { B3IQClient, ChatMessage, ForkSandboxResult, SandboxInfo } from "./b3iq.ts";
 import {
@@ -34,41 +35,51 @@ import type {
   ScrapeSummary,
 } from "./types.ts";
 
+// Reserve an entire fork batch atomically. Holding a partial reservation
+// while waiting for the rest could deadlock two simultaneous swarms.
 class AsyncSemaphore {
   #available: number;
-  readonly #waiters: Array<() => void> = [];
+  readonly #waiters: Array<{ count: number; grant: () => void }> = [];
 
   constructor(limit: number) {
     this.#available = Math.max(1, limit);
   }
 
-  async acquire(signal?: AbortSignal): Promise<void> {
-    if (signal?.aborted) throw signal.reason ?? new Error("Aborted");
-    if (this.#available > 0) {
-      this.#available -= 1;
+  async acquire(signal: AbortSignal, count = 1): Promise<void> {
+    signal.throwIfAborted();
+    if (!this.#waiters.length && this.#available >= count) {
+      this.#available -= count;
       return;
     }
     await new Promise<void>((resolve, reject) => {
       const onAbort = () => {
-        const idx = this.#waiters.indexOf(onGrant);
+        const idx = this.#waiters.indexOf(waiter);
         if (idx !== -1) this.#waiters.splice(idx, 1);
-        reject(signal?.reason ?? new Error("Aborted"));
+        reject(signal.reason);
+        this.#drain();
       };
-      const onGrant = () => {
-        signal?.removeEventListener("abort", onAbort);
-        resolve();
+      const waiter = {
+        count,
+        grant: () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve();
+        },
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      this.#waiters.push(onGrant);
+      signal.addEventListener("abort", onAbort, { once: true });
+      this.#waiters.push(waiter);
     });
   }
 
-  release(): void {
-    const next = this.#waiters.shift();
-    if (next) {
-      next();
-    } else {
-      this.#available += 1;
+  release(count = 1): void {
+    this.#available += count;
+    this.#drain();
+  }
+
+  #drain(): void {
+    while (this.#waiters.length && this.#waiters[0].count <= this.#available) {
+      const next = this.#waiters.shift()!;
+      this.#available -= next.count;
+      next.grant();
     }
   }
 }
@@ -113,12 +124,18 @@ export class DesignSwarmOrchestrator {
   readonly #db: DesignSwarmDB;
   readonly #b3iq: B3IQClient;
   readonly #bus = new EventEmitter();
+  // One service-wide budget, including concurrent requests and winner forks.
+  // Keep at most two parents alive so a complete 8/9-child wave always fits.
+  readonly #runs = new AsyncSemaphore(2);
+  readonly #vms = new AsyncSemaphore(19);
+  readonly #inference: AsyncSemaphore;
   readonly #activeSandboxes = new Set<string>();
   readonly #runningControllers = new Map<string, AbortController>();
   readonly #inFlight = new Map<string, Promise<DesignRunRecord>>();
 
   constructor(config: AppConfig, db: DesignSwarmDB, b3iq: B3IQClient) {
     this.#config = config;
+    this.#inference = new AsyncSemaphore(config.inferConcurrency);
     this.#db = db;
     this.#b3iq = b3iq;
     this.#bus.setMaxListeners(400);
@@ -271,12 +288,12 @@ export class DesignSwarmOrchestrator {
     parentRunId: string,
     agentIndex: number,
   ): { run: DesignRunRecord; completion: Promise<DesignRunRecord> } {
-    const parentRun = this.#db.getRun(parentRunId);
-    if (!parentRun) {
+    const sourceAgent = this.#db.getForkSource(parentRunId, agentIndex);
+    if (!sourceAgent) {
       throw new Error(`Parent run ${parentRunId} not found`);
     }
-    const sourceAgent = parentRun.agents.find((a) => a.agent_index === agentIndex);
-    if (!sourceAgent || !sourceAgent.spec) {
+    const parentRun = sourceAgent.run;
+    if (!sourceAgent.spec) {
       throw new Error(`Design tile #${agentIndex + 1} is not ready to fork yet`);
     }
 
@@ -408,7 +425,7 @@ export class DesignSwarmOrchestrator {
     if (this.#inFlight.size > 0) {
       await Promise.race([
         Promise.allSettled([...this.#inFlight.values()]),
-        new Promise((r) => setTimeout(r, 4000)),
+        delay(4000, undefined, { ref: false }),
       ]);
     }
     const lingering = [...this.#activeSandboxes];
@@ -426,7 +443,6 @@ export class DesignSwarmOrchestrator {
   }
 
   async #chatWithRetry(
-    sem: AsyncSemaphore,
     messages: ChatMessage[],
     temperature: number,
     maxTokens: number,
@@ -434,8 +450,9 @@ export class DesignSwarmOrchestrator {
   ) {
     let lastErr: unknown;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      await sem.acquire(signal);
+      await this.#inference.acquire(signal);
       try {
+        signal.throwIfAborted();
         return await this.#b3iq.chatCompletion({
           model: this.#config.model,
           messages,
@@ -448,10 +465,11 @@ export class DesignSwarmOrchestrator {
         const retryable =
           err instanceof B3IQError && (err.status === 429 || err.status === 502 || err.status === 503);
         if (!retryable || attempt === 1) throw err;
-        await new Promise((r) => setTimeout(r, 380 * (attempt + 1)));
       } finally {
-        sem.release();
+        this.#inference.release();
       }
+      // A backing-off call must not occupy a model slot.
+      await delay(380 * (attempt + 1), undefined, { signal });
     }
     throw lastErr;
   }
@@ -466,9 +484,10 @@ export class DesignSwarmOrchestrator {
     let lastErr: unknown;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       if (attempt > 0) {
-        await new Promise((r) => setTimeout(r, 900 * attempt));
+        await delay(900 * attempt, undefined, { signal });
       }
       try {
+        signal.throwIfAborted();
         const res = await this.#b3iq.forkSandbox(parentId, count, metadata, signal);
         onCreated(res.sandboxes);
         return res;
@@ -491,15 +510,45 @@ export class DesignSwarmOrchestrator {
     signal: AbortSignal,
   ): Promise<DesignRunRecord> {
     const startedAt = performance.now();
-    const createdSandboxIds: string[] = [];
+    await this.#runs.acquire(signal);
+    try {
+      await this.#vms.acquire(signal);
+      try {
+        signal.throwIfAborted();
+        return await this.#runSwarm(run, briefCtx, mutationSourceSpec, signal, startedAt);
+      } finally {
+        this.#vms.release();
+      }
+    } finally {
+      this.#runs.release();
+    }
+  }
+
+  async #runSwarm(
+    run: DesignRunRecord,
+    briefCtx: BriefContext,
+    mutationSourceSpec: DesignSpec | null,
+    signal: AbortSignal,
+    startedAt: number,
+  ): Promise<DesignRunRecord> {
+    const createdSandboxIds = new Set<string>();
     const cleanedSandboxIds = new Set<string>();
     const vmStartTime = new Map<string, number>();
     let totalVmSeconds = 0;
     let totalCleanupMs = 0;
 
-    // 16-wide inference pool matches org infer.concurrent=16; 2-wide wave pool keeps <=19 active VMs!
-    const inferSem = new AsyncSemaphore(this.#config.inferConcurrency);
-    const waveSem = new AsyncSemaphore(2);
+    // Drain siblings before the final cleanup. Promise.all by itself returns
+    // on the first error, even if a sibling fork is still creating children.
+    const cancel = (error: unknown) => this.#runningControllers.get(run.id)?.abort(error);
+    async function join<T>(tasks: Promise<T>[]): Promise<void> {
+      try {
+        await Promise.all(tasks);
+      } catch (error) {
+        cancel(error);
+        await Promise.allSettled(tasks);
+        throw error;
+      }
+    }
     const isFork16 = run.kind === "fork16";
 
     const metadataBase: Record<string, string> = {
@@ -512,38 +561,86 @@ export class DesignSwarmOrchestrator {
     const registerCreated = (sandboxes: SandboxInfo[]) => {
       const nowMs = performance.now();
       for (const sbx of sandboxes) {
-        if (!createdSandboxIds.includes(sbx.id)) {
-          createdSandboxIds.push(sbx.id);
+        if (!createdSandboxIds.has(sbx.id)) {
+          createdSandboxIds.add(sbx.id);
           vmStartTime.set(sbx.id, nowMs);
         }
         this.#activeSandboxes.add(sbx.id);
       }
     };
 
-    const destroySandboxes = async (ids: string[]): Promise<number> => {
+    let deleting = 0;
+    let cleanupStart = 0;
+    const destroySandboxes = async (ids: string[]): Promise<void> => {
       const pending = ids.filter((id) => !cleanedSandboxIds.has(id));
-      if (pending.length === 0) return 0;
-      const cStart = performance.now();
+      if (pending.length === 0) return;
+      if (deleting++ === 0) cleanupStart = performance.now();
       await Promise.allSettled(
         pending.map(async (id) => {
           try {
             await this.#b3iq.deleteSandbox(id);
             cleanedSandboxIds.add(id);
           } catch {
-            // Leave uncounted if delete threw unexpected error
-          } finally {
-            const born = vmStartTime.get(id);
-            if (born !== undefined) {
-              totalVmSeconds += Math.max(0.05, (performance.now() - born) / 1000);
-              vmStartTime.delete(id);
-            }
-            this.#activeSandboxes.delete(id);
+            // Keep the VM in the live set (and on the clock) for a retry.
+            return;
           }
+          const born = vmStartTime.get(id);
+          if (born !== undefined) {
+            totalVmSeconds += Math.max(0.05, (performance.now() - born) / 1000);
+            vmStartTime.delete(id);
+          }
+          this.#activeSandboxes.delete(id);
         }),
       );
-      const elapsed = roundMs(performance.now() - cStart);
-      totalCleanupMs = roundMs(totalCleanupMs + elapsed);
-      return elapsed;
+      // Count overlapping deletes once, rather than summing concurrent calls.
+      if (--deleting === 0) totalCleanupMs = roundMs(totalCleanupMs + performance.now() - cleanupStart);
+    };
+
+    interface InferOutcome {
+      raw: string;
+      inferMs: number;
+      promptTokens: number;
+      completionTokens: number;
+    }
+
+    const inferPromises = new Map<number, Promise<InferOutcome>>();
+    const startInference = () => {
+      for (const agt of run.agents) {
+        const direction: ArtDirection = findArtDirection(agt.direction_id);
+        const recipe: MutationRecipe | null = isFork16
+          ? (MUTATION_RECIPES[agt.agent_index] ?? null)
+          : null;
+        const messages =
+          isFork16 && mutationSourceSpec && recipe
+            ? buildMutationMessages(mutationSourceSpec, direction, recipe, briefCtx)
+            : buildAgentMessages(direction, briefCtx);
+
+        const p = (async (): Promise<InferOutcome> => {
+          const iStart = performance.now();
+          try {
+            const infer = await this.#chatWithRetry(
+              messages,
+              isFork16 ? 0.85 : 0.84,
+              360,
+              signal,
+            );
+            return {
+              raw: infer.content,
+              inferMs: infer.duration_ms,
+              promptTokens: infer.prompt_tokens,
+              completionTokens: infer.completion_tokens,
+            };
+          } catch {
+            return {
+              raw: "",
+              inferMs: roundMs(performance.now() - iStart),
+              promptTokens: 0,
+              completionTokens: 0,
+            };
+          }
+        })();
+        inferPromises.set(agt.agent_index, p);
+      }
     };
 
     try {
@@ -575,21 +672,24 @@ export class DesignSwarmOrchestrator {
             })()
           : Promise.resolve({ scrape: run.scrape, ms: null });
 
-      const parentPromise = (async () => {
-        const booted = await this.#b3iq.createSandbox(
-          {
-            template: this.#config.sandboxTemplate,
-            vcpu: this.#config.sandboxVcpu,
-            memory_mib: this.#config.sandboxMemoryMib,
-            timeout_s: this.#config.sandboxTimeoutS,
-            forkable: true,
-            egress: { mode: "deny" },
-            metadata: { ...metadataBase, role: "parent" },
-          },
-          signal,
-        );
+      const boot = this.#b3iq.createSandbox(
+        {
+          template: this.#config.sandboxTemplate,
+          vcpu: this.#config.sandboxVcpu,
+          memory_mib: this.#config.sandboxMemoryMib,
+          timeout_s: this.#config.sandboxTimeoutS,
+          forkable: true,
+          egress: { mode: "deny" },
+          metadata: { ...metadataBase, role: "parent" },
+        },
+        signal,
+      ).then((booted) => {
         registerCreated([booted.sandbox]);
+        return booted;
+      });
 
+      const parentPromise = boot.then(async (booted) => {
+        signal.throwIfAborted();
         const seedStart = performance.now();
         const seedOps: Promise<void>[] = [
           this.#b3iq.writeFile(booted.sandbox.id, "/workspace/verify_site.py", VERIFY_SCRIPT_PY, signal),
@@ -604,18 +704,30 @@ export class DesignSwarmOrchestrator {
             ),
           );
         }
-        await Promise.all(seedOps);
+        await join(seedOps);
         return {
           parentSandbox: booted.sandbox,
           bootMs: booted.duration_ms,
           seedMs: roundMs(performance.now() - seedStart),
         };
-      })();
+      });
 
-      const [scrapeRes, parentRes] = await Promise.all([scrapePromise, parentPromise]);
+      // Start model calls as soon as the brief and VM exist. The verifier
+      // and winner seed files only need to be ready at fork time.
+      const inference = Promise.all([scrapePromise, boot]).then(([result]) => {
+        signal.throwIfAborted();
+        if (result.scrape) briefCtx.scrape = result.scrape;
+        startInference();
+      });
+      const [scrapeRes, parentRes] = await Promise.all([scrapePromise, parentPromise, inference])
+        .catch(async (error) => {
+          cancel(error);
+          await Promise.allSettled([scrapePromise, parentPromise, inference]);
+          throw error;
+        });
+      signal.throwIfAborted();
 
       if (scrapeRes.scrape) {
-        briefCtx.scrape = scrapeRes.scrape;
         this.#db.updateRun(run.id, {
           scrape: scrapeRes.scrape,
           scrape_ms: scrapeRes.ms,
@@ -634,7 +746,7 @@ export class DesignSwarmOrchestrator {
         parent_sandbox_id: parentRes.parentSandbox.id,
         boot_ms: parentRes.bootMs,
         seed_ms: parentRes.seedMs,
-        vms_spawned: createdSandboxIds.length,
+        vms_spawned: createdSandboxIds.size,
       });
 
       this.#emit(run.id, "parent_booted", {
@@ -644,55 +756,7 @@ export class DesignSwarmOrchestrator {
         active_vms: this.activeSandboxCount,
       });
 
-      // ── Phase 2: Fire ALL N LLM Inferences immediately through 16-wide semaphore ──
-      // Running inferences concurrently with pipelined COW waves cuts total wall-clock nearly in half!
-      interface InferOutcome {
-        raw: string;
-        inferMs: number;
-        promptTokens: number;
-        completionTokens: number;
-      }
-
-      const inferPromises = new Map<number, Promise<InferOutcome>>();
-      for (const agt of run.agents) {
-        const direction: ArtDirection = findArtDirection(agt.direction_id);
-        const recipe: MutationRecipe | null = isFork16
-          ? (MUTATION_RECIPES[agt.agent_index] ?? null)
-          : null;
-        const messages =
-          isFork16 && mutationSourceSpec && recipe
-            ? buildMutationMessages(mutationSourceSpec, direction, recipe, briefCtx)
-            : buildAgentMessages(direction, briefCtx);
-
-        const p = (async (): Promise<InferOutcome> => {
-          const iStart = performance.now();
-          try {
-            const infer = await this.#chatWithRetry(
-              inferSem,
-              messages,
-              isFork16 ? 0.85 : 0.84,
-              360,
-              signal,
-            );
-            return {
-              raw: infer.content,
-              inferMs: infer.duration_ms,
-              promptTokens: infer.prompt_tokens,
-              completionTokens: infer.completion_tokens,
-            };
-          } catch {
-            return {
-              raw: "",
-              inferMs: roundMs(performance.now() - iStart),
-              promptTokens: 0,
-              completionTokens: 0,
-            };
-          }
-        })();
-        inferPromises.set(agt.agent_index, p);
-      }
-
-      // ── Phase 3: Pipelined Firecracker COW Fork Waves (max 2 waves live = <=19 VMs!) ──
+      // Reserve capacity for complete waves, recycle individual verified VMs.
       const waveSizes = planWaveSizes(run.agents.length);
       const waveSlices: Array<{ waveIndex: number; agents: AgentDesignRecord[] }> = [];
       let cursor = 0;
@@ -711,9 +775,10 @@ export class DesignSwarmOrchestrator {
       let firstForkMs: number | null = null;
       let cumulativeForkMs = 0;
 
-      await Promise.all(
+      await join(
         waveSlices.map(async ({ waveIndex, agents: waveAgents }) => {
-          await waveSem.acquire(signal);
+          let reserved = waveAgents.length;
+          await this.#vms.acquire(signal, reserved);
           let waveChildIds: string[] = [];
           try {
             const forked = await this.#forkWaveWithRetry(
@@ -725,6 +790,7 @@ export class DesignSwarmOrchestrator {
             );
 
             waveChildIds = forked.sandboxes.map((s) => s.id);
+            signal.throwIfAborted();
             if (firstForkMs === null) firstForkMs = forked.duration_ms;
             cumulativeForkMs = roundMs(cumulativeForkMs + forked.duration_ms);
 
@@ -737,21 +803,23 @@ export class DesignSwarmOrchestrator {
             };
             forkBatches[waveIndex] = batchTelemetry;
 
-            waveAgents.forEach((agt, localIdx) => {
-              agt.sandbox_id = forked.sandboxes[localIdx]?.id ?? null;
-              agt.status = "designing";
-              agt.started_at = new Date().toISOString();
-              this.#db.updateAgent(agt.id, {
-                sandbox_id: agt.sandbox_id,
-                status: "designing",
-                started_at: agt.started_at,
+            this.#db.transaction(() => {
+              waveAgents.forEach((agt, localIdx) => {
+                agt.sandbox_id = forked.sandboxes[localIdx]?.id ?? null;
+                agt.status = "designing";
+                agt.started_at = new Date().toISOString();
+                this.#db.updateAgent(agt.id, {
+                  sandbox_id: agt.sandbox_id,
+                  status: "designing",
+                  started_at: agt.started_at,
+                });
               });
-            });
 
-            this.#db.updateRun(run.id, {
-              fork_ms: firstForkMs,
-              fork_batches: forkBatches.filter(Boolean),
-              vms_spawned: createdSandboxIds.length,
+              this.#db.updateRun(run.id, {
+                fork_ms: firstForkMs,
+                fork_batches: forkBatches.filter(Boolean),
+                vms_spawned: createdSandboxIds.size,
+              });
             });
 
             this.#emit(run.id, "fork_wave", {
@@ -759,7 +827,7 @@ export class DesignSwarmOrchestrator {
               total_waves: waveSlices.length,
               batch: batchTelemetry,
               fork_ms: firstForkMs,
-              vms_spawned: createdSandboxIds.length,
+              vms_spawned: createdSandboxIds.size,
               active_vms: this.activeSandboxCount,
               sandbox_map: waveAgents.map((a) => ({
                 agent_index: a.agent_index,
@@ -768,11 +836,12 @@ export class DesignSwarmOrchestrator {
             });
 
             // Process all agents in this wave concurrently inside their own isolated microVMs
-            await Promise.all(
+            await join(
               waveAgents.map(async (agt) => {
                 const agentStart = performance.now();
                 const direction = findArtDirection(agt.direction_id);
                 const inferRes = await inferPromises.get(agt.agent_index)!;
+                signal.throwIfAborted();
 
                 totalPromptTokens += inferRes.promptTokens;
                 totalCompletionTokens += inferRes.completionTokens;
@@ -827,6 +896,7 @@ export class DesignSwarmOrchestrator {
                   }
                 }
 
+                signal.throwIfAborted();
                 const totalMs = roundMs(Math.max(inferRes.inferMs + execMs, performance.now() - agentStart));
                 const score = scoreCompiledDesign(spec, {
                   svgCount: verifiedSvgs,
@@ -854,24 +924,26 @@ export class DesignSwarmOrchestrator {
 
                 completedCount += 1;
 
-                this.#db.updateAgent(agt.id, {
-                  status: "ready",
-                  infer_ms: inferRes.inferMs,
-                  exec_ms: execMs,
-                  total_ms: totalMs,
-                  prompt_tokens: inferRes.promptTokens,
-                  completion_tokens: inferRes.completionTokens,
-                  spec,
-                  html: compiled.html,
-                  byte_size: verifiedBytes,
-                  svg_count: verifiedSvgs,
-                  broken_img_count: verifiedBrokenImgs,
-                  sha256: verifiedSha,
-                  score,
-                  finished_at: agt.finished_at,
-                });
+                this.#db.transaction(() => {
+                  this.#db.updateAgent(agt.id, {
+                    status: "ready",
+                    infer_ms: inferRes.inferMs,
+                    exec_ms: execMs,
+                    total_ms: totalMs,
+                    prompt_tokens: inferRes.promptTokens,
+                    completion_tokens: inferRes.completionTokens,
+                    spec,
+                    html: compiled.html,
+                    byte_size: verifiedBytes,
+                    svg_count: verifiedSvgs,
+                    broken_img_count: verifiedBrokenImgs,
+                    sha256: verifiedSha,
+                    score,
+                    finished_at: agt.finished_at,
+                  });
 
-                this.#db.updateRun(run.id, { completed_count: completedCount });
+                  this.#db.updateRun(run.id, { completed_count: completedCount });
+                });
 
                 this.#emit(run.id, "agent_done", {
                   agent: { ...agt },
@@ -879,15 +951,30 @@ export class DesignSwarmOrchestrator {
                   target_count: run.target_count,
                   elapsed_ms: roundMs(performance.now() - startedAt),
                 });
+
+                // One slow model must not keep its siblings' VMs alive. Only
+                // reuse a slot after its delete succeeds.
+                if (agt.sandbox_id) {
+                  await destroySandboxes([agt.sandbox_id]);
+                  if (cleanedSandboxIds.has(agt.sandbox_id)) {
+                    reserved -= 1;
+                    this.#vms.release();
+                  }
+                }
               }),
             );
+          } catch (error) {
+            cancel(error);
+            throw error;
           } finally {
-            // Immediately destroy this wave's child VMs before releasing the wave slot!
-            if (waveChildIds.length > 0) {
-              await destroySandboxes(waveChildIds);
-              this.#db.updateRun(run.id, { vms_cleaned: cleanedSandboxIds.size });
+            try {
+              if (waveChildIds.length) {
+                await destroySandboxes(waveChildIds);
+                this.#db.updateRun(run.id, { vms_cleaned: cleanedSandboxIds.size });
+              }
+            } finally {
+              this.#vms.release(reserved);
             }
-            waveSem.release();
           }
         }),
       );
@@ -898,22 +985,21 @@ export class DesignSwarmOrchestrator {
         .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
 
       const topPickIndices: number[] = [];
-      ranked.forEach((agt, rankIdx) => {
-        const rank = rankIdx + 1;
-        const isTop = rank <= 3;
-        agt.rank = rank;
-        agt.is_top_pick = isTop;
-        if (isTop) topPickIndices.push(agt.agent_index);
-        this.#db.updateAgent(agt.id, { rank, is_top_pick: isTop });
+      this.#db.transaction(() => {
+        ranked.forEach((agt, rankIdx) => {
+          const rank = rankIdx + 1;
+          const isTop = rank <= 3;
+          agt.rank = rank;
+          agt.is_top_pick = isTop;
+          if (isTop) topPickIndices.push(agt.agent_index);
+          this.#db.updateAgent(agt.id, { rank, is_top_pick: isTop });
+        });
       });
 
-      await destroySandboxes(createdSandboxIds);
+      await destroySandboxes([...createdSandboxIds]);
 
       const totalMs = roundMs(performance.now() - startedAt);
-      const avgWaveForkMs =
-        forkBatches.filter(Boolean).length > 0
-          ? roundMs(cumulativeForkMs / forkBatches.filter(Boolean).length)
-          : firstForkMs;
+      const avgWaveForkMs = forkBatches.length ? roundMs(cumulativeForkMs / forkBatches.length) : firstForkMs;
       const costUsd = estimateRunCostUsd({
         promptTokens: totalPromptTokens,
         completionTokens: totalCompletionTokens,
@@ -924,10 +1010,10 @@ export class DesignSwarmOrchestrator {
       this.#db.updateRun(run.id, {
         status: "completed",
         fork_ms: avgWaveForkMs,
-        fork_batches: forkBatches.filter(Boolean),
+        fork_batches: forkBatches,
         total_ms: totalMs,
         cleanup_ms: totalCleanupMs,
-        vms_spawned: createdSandboxIds.length,
+        vms_spawned: createdSandboxIds.size,
         vms_cleaned: cleanedSandboxIds.size,
         prompt_tokens: totalPromptTokens,
         completion_tokens: totalCompletionTokens,
@@ -943,13 +1029,17 @@ export class DesignSwarmOrchestrator {
         active_vms: this.activeSandboxCount,
       });
       return finalRun;
+    } catch (error) {
+      cancel(error);
+      await Promise.allSettled(inferPromises.values());
+      throw error;
     } finally {
-      // Safety net: guarantee ZERO leaked microVMs on error or abort
-      const remaining = createdSandboxIds.filter((id) => !cleanedSandboxIds.has(id));
+      // Retry any failed deletes and drain children created by late forks.
+      const remaining = [...createdSandboxIds].filter((id) => !cleanedSandboxIds.has(id));
       if (remaining.length > 0) {
         await destroySandboxes(remaining);
         this.#db.updateRun(run.id, {
-          vms_spawned: createdSandboxIds.length,
+          vms_spawned: createdSandboxIds.size,
           vms_cleaned: cleanedSandboxIds.size,
           cleanup_ms: totalCleanupMs,
         });

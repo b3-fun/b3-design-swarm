@@ -1,6 +1,6 @@
 version: 1
 name: design-swarm
-description: Design Swarm — 36 (6x6 Cinema Wall) or 64 (8x8 Mega Wall) live AI designers redesign any website or startup pitch in ~5-9 seconds across pipelined Firecracker COW microVMs, live Vision scrape, and co-located zero-key B3IQ inference.
+description: Design Swarm builds parallel site concepts from a brief. Compare directions, inspect each designer and export the page.
 
 infer:
   models:
@@ -13,9 +13,14 @@ sandboxes:
     vcpu: 1
     memory_mib: 512
 
+volumes:
+  studio:
+    size_gib: 1
+    description: Saved studio runs and agent results
+
 services:
   - name: studio
-    description: Design Swarm web studio, live SSE 16-agent streaming orchestrator, 2x8 Firecracker COW fork engine, and winner mutation forker.
+    description: Design workspace with live previews, comparison and iteration.
     build:
       template: base
       lockfiles: [package.json, package-lock.json]
@@ -24,8 +29,11 @@ services:
         mode: allowlist
         allow: [registry.npmjs.org]
     command: [node, src/server.ts]
+    mounts:
+      - volume: studio
+        path: /data
     env:
-      DATA_DIR: /tmp/design-swarm-data
+      DATA_DIR: /data
       B3IQ_MODEL: b3os/default
       SANDBOX_TEMPLATE: code-interpreter
       SANDBOX_VCPU: "1"

@@ -988,10 +988,9 @@ export function classifyInput(raw: string): {
     .replace(/[^a-zA-Z0-9\s-]/g, " ")
     .split(/\s+/)
     .filter(Boolean);
-  const inferredBrand =
-    words.length >= 2
-      ? `${capitalize(words[0])}${capitalize(words[1]).slice(0, 5)}`
-      : capitalize(words[0] || "Nova");
+  const namedBrand = /^([^:]{2,22}):\s+/.exec(trimmed)?.[1] ?? /\b(?:called|named)\s+([\w-]+)/i.exec(trimmed)?.[1];
+  const subjects = words.filter(w => !/^(?:a|an|the|for|website|make|build|design|create|me|landing|page|app|site)$/i.test(w));
+  const inferredBrand = namedBrand || subjects.slice(0, 2).map(capitalize).join(" ") || trimmed.slice(0, 18);
 
   return {
     kind: "pitch",
