@@ -49,7 +49,7 @@ Deploy [b3iq.yaml](./b3iq.yaml) with B3IQ inference, Vision and sandbox access. 
 
 - **Generation** — The service combines model output with built-in layouts and artwork. It prepares a parent sandbox and processes designs in waves. The number you select is the target design count. Available capacity affects completion time.
 - **Settings** — `B3IQ_MODEL` defaults to `b3os/default`. `INFER_CONCURRENCY` controls simultaneous model requests, up to 16. Live generation and forking consume credits.
-- **Storage** — Runs are shared on the default public service. Its SQLite database lives in `/tmp/design-swarm-data` and can disappear when the service is replaced. Mount a persistent volume and set `DATA_DIR` to its path to retain history. Use public inputs or restrict access.
+- **Storage** — Runs are shared on the default public service. SQLite history persists on the studio volume mounted at `/data`. Use public inputs or restrict access.
 
 For a local live run, unset `DEMO_MODE`, configure `B3IQ_API_URL` and supply `B3IQ_API_KEY` as a secret if your gateway requires it. Use `HOST=127.0.0.1 DATA_DIR=./data/live npm start` to keep live history separate.
 

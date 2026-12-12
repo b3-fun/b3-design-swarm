@@ -1,7 +1,7 @@
 {
   "name": "b3-design-swarm",
   "version": "1.0.0",
-  "description": "Design Swarm — 16 Live AI Designers Redesign Any Website in ~8 Seconds using Firecracker COW microVM forking, Managed Vision Scrape, and co-located B3IQ inference.",
+  "description": "Explore site concepts from a brief, compare designers side by side and export the page.",
   "type": "module",
   "license": "Apache-2.0",
   "engines": {
