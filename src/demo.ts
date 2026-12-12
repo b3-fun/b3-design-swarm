@@ -133,7 +133,10 @@ export class DemoB3IQClient implements B3IQClient {
     const spec = buildConcept(direction, project.brand, project.input, project.kind === "pitch",
       null, project.variation);
     // Keep every fork distinct without duplicating the following recipe's headline.
-    if (project.original === spec.headline) {
+    if (project.selected) {
+      spec.headline = project.original;
+      spec.cta_primary = project.priorCTA;
+    } else if (project.original === spec.headline) {
       spec.headline = `${spec.brand_name} / ${spec.nav_links[0]}`;
     }
     const compact = {

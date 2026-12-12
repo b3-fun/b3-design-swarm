@@ -1,3 +1,6 @@
+import { example } from "./gallery.ts";
+import { photoBytes, inlinePhotos } from "./art.ts";
+import { projectArchive } from "./package.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -30,25 +33,6 @@ const STATIC_FILES: Record<string, { file: string; contentType: string; binary?:
   "/geist-mono.woff2": { file: "geist-mono.woff2", contentType: "font/woff2", binary: true },
 };
 
-// This wall is compiled once, without inference, a persisted run or a sandbox.
-function exampleWall() {
-  const input = "Fog House: single-origin coffee subscriptions for remote teams";
-  const agents = [2, 4, 1, 9, 7, 0].map((index, agent_index) => {
-    const direction = ART_DIRECTIONS[index]!;
-    const spec = buildDefaultSpec(direction, {
-      input, inputKind: "pitch", brandName: "Fog House", displayTitle: "Fog House",
-      scrape: null, fallbackExcerpt: "",
-    });
-    return {
-      agent_index, direction_id: direction.id, direction_name: direction.name,
-      direction_category: direction.category, status: "ready", spec,
-      ...compileDesignHtml(spec, direction),
-    };
-  });
-  return { id: "example-fog-house", status: "completed", mode: "example", input,
-    display_title: "Fog House", target_count: agents.length, completed_count: agents.length, agents };
-}
-
 export interface AppDependencies {
   config: AppConfig;
   db: DesignSwarmDB;
@@ -60,7 +44,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
 
   app.use("*", async (c, next) => {
     await next();
-    c.header("Cache-Control", "private, no-cache");
+    c.header("Cache-Control", c.req.path.startsWith("/photos/") ? "public, max-age=3600" : "private, no-cache");
     c.header("X-Content-Type-Options", "nosniff");
   });
 
@@ -82,7 +66,14 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
     );
   });
 
-  const examples = JSON.stringify(exampleWall());
+  const examples = JSON.stringify(example);
+  app.get("/photos/:file", c => {
+    const file = c.req.param("file");
+    if (file === "manifest.json") return c.body(fs.readFileSync(path.join(PUBLIC_DIR,"photos/manifest.json"), "utf8"),200,{"Content-Type":"application/json"});
+    const data = photoBytes(file);
+    if (!data) return c.notFound();
+    return c.body(data,200,{"Content-Type":"image/webp"});
+  });
   app.get("/api/example", c => c.body(examples, 200, { "Content-Type": "application/json" }));
 
   app.get("/api/meta", (c) => {
@@ -190,8 +181,11 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
       );
     }
 
+    if (body.revision !== undefined && (typeof body.revision !== "string" || body.revision.length > 320)) {
+      return c.json({ error:"validation_error", detail:"Keep your edit to 320 characters." },400);
+    }
     try {
-      const { run } = orchestrator.launchForkWinner(runId, agentIndex);
+      const { run } = orchestrator.launchForkWinner(runId, agentIndex, body.revision?.trim());
       return c.json({ run }, 201);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -200,18 +194,25 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
     }
   });
 
-  app.get("/api/runs/:id/agents/:index/html", (c) => {
-    const run = db.getRun(c.req.param("id"));
+  app.get("/api/runs/:id/agents/:index/:format", (c) => {
+    const format = c.req.param("format");
+    if (format !== "html" && format !== "package.zip") return c.notFound();
+    const run = c.req.param("id") === example.id ? example : db.getRun(c.req.param("id"));
     if (!run) return c.text("Run not found", 404);
     const idx = Number.parseInt(c.req.param("index"), 10);
     const agent = run.agents.find((a) => a.agent_index === idx);
     if (!agent || !agent.html) return c.text("Design not ready", 404);
+    const html = inlinePhotos(agent.html);
+    if (format === "package.zip") {
+      c.header("Content-Disposition",'attachment; filename="design-project.zip"');
+      return c.body(projectArchive(html),200,{"Content-Type":"application/zip"});
+    }
     const download = c.req.query("download") === "1";
     if (download) {
       const safeName = `${agent.direction_id}-${run.id}.html`.replace(/[^a-z0-9._-]/gi, "-");
       c.header("Content-Disposition", `attachment; filename="${safeName}"`);
     }
-    return c.html(agent.html);
+    return c.html(html);
   });
 
   app.get("/api/runs/:id/events", (c) => {

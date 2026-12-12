@@ -27,8 +27,14 @@
 
 1. Explore the six built-in examples without starting a generation run. Open a design to inspect its desktop and mobile layouts.
 2. Enter a short brief or public website URL. Choose **16**, **36** or **64** designs and select **Generate**. Open **Agent** on a generated design to inspect how it was made.
-3. Select **Compare** and pick any two ready designs after the run finishes. Use **Inspect** to examine one at full size. Copy or download its HTML.
-4. Choose **Fork ×16** on a generated design to explore variations of that direction. Switch between the original designs and the variations to compare them.
+3. Select **Compare** and pick any two ready designs. Use **Inspect** to examine one at full size.
+4. In a preview, try `Dark background with coral accents. CTA "Reserve my seat".` Choose **Refine ×16**. The first design keeps the selected direction and the other designers explore alternatives. **Previous** reopens the parent. **Runs** keeps older branches.
+
+## Export a homepage
+
+Open **Export** to copy or save the responsive HTML with its artwork embedded. **Download B3IQ project** also includes a small Node server, a link-access manifest and instructions. The ZIP is a local download. Review the copy and [photography](./public/photos/README.md) and connect the page’s section links to your own booking or checkout service before sharing it.
+
+Unzip to a fresh folder. With the B3IQ CLI installed, run `b3iq manifest validate` and `b3iq apply --dry-run` there. Inspect the new app name and access settings. When ready to start a paid service, run `b3iq apply --yes`, then `b3iq app status`.
 
 ## Run locally
 
@@ -41,7 +47,7 @@ npm run typecheck
 HOST=127.0.0.1 DATA_DIR=./data/demo npm run demo
 ```
 
-Open [localhost:8000](http://127.0.0.1:8000). Demo mode simulates generation and sandbox activity. The resulting HTML previews and downloads work locally. The Fog House gallery is available in both demo and live mode.
+Open [localhost:8000](http://127.0.0.1:8000). Demo mode simulates generation and sandbox activity. It supports color, typography, image preferences and quoted CTA or headline changes. Free-form copy revisions use live inference. The resulting HTML previews and downloads work locally. The Fog House gallery is available in both demo and live mode.
 
 ## Run live
 
@@ -57,7 +63,8 @@ For a local live run, unset `DEMO_MODE`, configure `B3IQ_API_URL` and supply `B3
 
 - Open the built-in gallery with `GET /api/example`.
 - Send `{"input":"Coffee subscriptions for remote teams","count":16}` to `POST /api/runs`. Input is limited to 320 characters.
-- Follow `GET /api/runs/:id/events` and retrieve a design with `GET /api/runs/:id/agents/:index/html`.
+- Follow `GET /api/runs/:id/events`. The wall loads photos from the bundled catalog. `GET /api/runs/:id/agents/:index/html` embeds them for offline use. Use `package.zip` in place of `html` for the B3IQ project.
+- Send `{"agent_index":0,"revision":"Use coral accents and a dark background"}` to `POST /api/runs/:id/fork-winner`. The optional revision accepts up to 320 characters. The model receives the latest six edits plus the selected design’s offer. Changes create a separate run.
 
 ---
 

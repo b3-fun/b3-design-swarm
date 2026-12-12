@@ -55,6 +55,11 @@ export interface DesignPalette {
 }
 
 export interface DesignSpec {
+  revisions?: string[];
+  image_topic?: string;
+  art?: import("./art.ts").ArtRequest;
+  exact_headline?: string;
+  exact_cta?: string;
   // Optional for snapshots assembled before per-design evidence was recorded.
   headline_source?: "response" | "template";
   copy_truncated?: boolean;

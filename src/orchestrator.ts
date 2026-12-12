@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { example } from "./gallery.ts";
 import { EventEmitter } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { B3IQError, estimateRunCostUsd, roundMs } from "./b3iq.ts";
@@ -289,8 +290,10 @@ export class DesignSwarmOrchestrator {
   launchForkWinner(
     parentRunId: string,
     agentIndex: number,
+    revision = "",
   ): { run: DesignRunRecord; completion: Promise<DesignRunRecord> } {
-    const sourceAgent = this.#db.getForkSource(parentRunId, agentIndex);
+    const sample = parentRunId === example.id ? example.agents[agentIndex] : null;
+    const sourceAgent = sample ? { run:example, ...sample } : this.#db.getForkSource(parentRunId, agentIndex);
     if (!sourceAgent) {
       throw new Error(`Parent run ${parentRunId} not found`);
     }
@@ -316,7 +319,7 @@ export class DesignSwarmOrchestrator {
         direction_name: targetDir.name,
         direction_category: targetDir.category,
         direction_tone: targetDir.tone,
-        mutation_label: recipe.label,
+        mutation_label: revision && recipe.index === 0 ? "Your edit" : recipe.label,
         sandbox_id: null,
         status: "queued",
         infer_ms: null,
@@ -348,7 +351,7 @@ export class DesignSwarmOrchestrator {
       preset_id: parentRun.preset_id,
       input: parentRun.input,
       input_kind: parentRun.input_kind,
-      display_title: `${parentRun.display_title} · ${sourceAgent.direction_name} (×16 Fork)`,
+      display_title: `${sourceAgent.spec.brand_name} · ${sourceAgent.direction_name} · ${revision ? "Revision" : "Variations"}`,
       normalized_url: parentRun.normalized_url,
       scrape: parentRun.scrape,
       mode: this.#config.demoMode ? "demo" : "live",
@@ -389,6 +392,8 @@ export class DesignSwarmOrchestrator {
       input: parentRun.input,
       inputKind: parentRun.input_kind,
       brandName: sourceAgent.spec.brand_name,
+      revision,
+      parent: sourceAgent.spec,
       displayTitle: parentRun.display_title,
       scrape: parentRun.scrape,
       fallbackExcerpt: preset?.fallback_excerpt ?? parentRun.input,

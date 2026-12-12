@@ -1,0 +1,22 @@
+[
+  {"brand":"Clay Club","cta":"Book a class","brief":"Beginner pottery workshops after work in Oakland. Warm editorial photography. Put the class invitation first."},
+  {"brand":"Rise Bakery","cta":"Reserve a loaf","brief":"A neighborhood sourdough bakery offering Saturday pickups in Leeds. Show the bread, keep it quiet and use a serif headline."},
+  {"brand":"North Pass","cta":"Find a cabin","brief":"Cabins near alpine hiking trails for weekend trips. Forest green accents, a large travel photograph and generous whitespace."},
+  {"brand":"Lumen Leaf","cta":"Find a plant","brief":"A plant nursery for people with small apartments and very little light. A calm pale room and botanical imagery."},
+  {"brand":"Forge Compute","cta":"Explore compute","brief":"A small cloud team renting GPU servers to independent developers. Dark background, blue accents and a plain-language product pitch."},
+  {"brand":"Orbit Cycling","cta":"Join a ride","brief":"A bicycle club for first-time road riders in Portland. Energetic bright orange with editorial ride photography. Emphasize community over speed."},
+  {"brand":"Room Tone","cta":"Hear the album","brief":"An independent acoustic duo releasing an album recorded on the coast. Music photography and a tactile record sleeve feel."},
+  {"brand":"Saffron Table","cta":"Reserve a table","brief":"A late-night vegetable restaurant in Birmingham with an open kitchen. Moody photography, dark background and one CTA."},
+  {"brand":"Drift Coast","cta":"See the tides","brief":"A tide calendar for swimmers. Lead with a coastal photo, use blue, and describe planning a dip without making safety promises."},
+  {"brand":"Threshold","cta":"View the work","brief":"An architecture practice converting former industrial buildings into homes. Minimal black and white gallery with architectural photography."},
+  {"brand":"Palm Studio","cta":"Try a session","brief":"A wellness studio teaching lunchtime yoga to beginners. Warm, spacious and friendly. Avoid health claims."},
+  {"brand":"Daylight Audio","cta":"Explore headphones","brief":"Studio headphones for film editors. Precise hardware details, a modern sans-serif typeface and restrained product photography."},
+  {"brand":"Moss Beauty","cta":"Find your routine","brief":"A fragrance-free skincare collection with a small morning routine. Cream background and sage accents. Keep benefits factual."},
+  {"brand":"Switchback","cta":"See the shoes","brief":"A running shoe store for trail runners who also commute on foot. Bold footwear photography and an electric yellow accent."},
+  {"brand":"Field Journal","cta":"Read the guide","brief":"A hiking field guide written by alpine photographers. A mountain image, serif headline and a short editorial introduction."},
+  {"brand":"Fog House","cta":"Build a team plan","brief":"Single-origin coffee subscriptions for remote teams. Lead with the offer and use coffee photographs. Do not invent prices."},
+  {"parent":1,"brand":"Clay Club","cta":"Save my seat","revision":"Keep the same offer. Use a dark background, coral accents and a serif headline. Show a pottery photo."},
+  {"parent":5,"brand":"Forge Compute","cta":"Read the docs","revision":"Switch to a light theme. Replace the photograph with a graphic and use a mono typeface. Address engineers directly."},
+  {"parent":8,"brand":"Saffron Table","cta":"See the menu","revision":"Make the background cream and emphasize the kitchen in the headline. Keep a single CTA."},
+  {"parent":16,"brand":"Fog House","cta":"Choose a roast","revision":"Keep the subscription for remote teams. Put the photo on the left and use green accents. Headline \"Coffee across time zones\"."}
+]

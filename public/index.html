@@ -23,7 +23,7 @@
             </svg>
           </span>
           <span class="brand-name">Design Swarm</span>
-          <span class="brand-sub">Explore different designs for the same website.</span>
+          <span class="brand-sub">Compare, refine and export a homepage.</span>
         </a>
       </div>
 
@@ -72,8 +72,8 @@
           <div class="scale-wrap">
             <span class="presets-label">Designs</span>
             <div id="scale-selector" class="b3-seg" role="group" aria-label="Swarm size">
-              <button type="button" disabled data-scale="16" aria-pressed="false">16</button>
-              <button type="button" disabled data-scale="36" class="active" aria-pressed="true">36</button>
+              <button type="button" disabled data-scale="16" class="active" aria-pressed="true">16</button>
+              <button type="button" disabled data-scale="36" aria-pressed="false">36</button>
               <button type="button" disabled data-scale="64" aria-pressed="false">64</button>
             </div>
           </div>
@@ -93,9 +93,10 @@
             <svg viewBox="0 0 16 16" fill="currentColor">
               <path d="M9.4 1.5 3.2 9.1h4.1l-.7 5.4 6.2-7.6H8.7l.7-5.4Z" />
             </svg>
-            <span id="btn-launch-label">Generate 36 designs</span>
+            <span id="btn-launch-label">Generate 16 designs</span>
           </button>
         </form>
+        <span id="brief-notice" class="b3-footnote">Shared workspace · Use public briefs only</span>
       </section>
 
       <!-- ── Speed Race vs. Legacy Cloud + Live 1 → 36/64 Fork Matrix ─────── -->
@@ -319,29 +320,8 @@
         </div>
 
         <div class="modal-header-right">
-          <button id="btn-copy-html" aria-label="Copy HTML" title="Copy HTML" class="b3-btn b3-btn-raised" data-size="sm" type="button">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-              <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7" />
-            </svg>
-            <span id="copy-html-label">Copy HTML</span>
-          </button>
-          <a id="btn-download-html" aria-label="Download HTML" title="Download HTML" class="b3-btn b3-btn-raised" data-size="sm" href="#" download>
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 13h11" />
-            </svg>
-            <span>Download</span>
-          </a>
-          <button hidden id="btn-compare-example" type="button" class="b3-btn b3-btn-brand" data-size="sm">Compare</button>
-          <button id="btn-fork-winner" class="b3-btn b3-btn-brand" data-size="sm" type="button">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
-              <circle cx="4.5" cy="3.5" r="1.7" />
-              <circle cx="11.5" cy="3.5" r="1.7" />
-              <circle cx="8" cy="12.5" r="1.7" />
-              <path d="M4.5 5.2v1.6c0 1.4 3.5 1.4 3.5 3v1M11.5 5.2v1.6c0 1.4-3.5 1.4-3.5 3" />
-            </svg>
-            <span id="fork-winner-label">Fork ×16</span>
-          </button>
+          <button type="button" id="btn-export" class="b3-btn b3-btn-brand" data-size="sm" aria-haspopup="dialog">Export ↗</button>
+          <button hidden id="btn-compare-example" type="button" class="b3-btn b3-btn-raised" data-size="sm">Compare</button>
           <button id="btn-modal-close" class="b3-btn b3-btn-quiet" data-size="sm" data-icon aria-label="Close preview" type="button">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
               <path d="m4 4 8 8M12 4l-8 8" />
@@ -356,6 +336,13 @@
         </div>
       </div>
 
+      <form id="revision-form">
+        <div id="revision-thread" hidden></div>
+        <b3-textarea id="revision-input" aria-label="Describe your changes" rows="1" maxlength="320"
+          placeholder='Try “Use a dark background and a serif headline”'></b3-textarea>
+        <button id="btn-fork-winner" class="b3-btn b3-btn-brand" type="submit"><span id="fork-winner-label">Vary ×16</span> ↗</button>
+        <span id="revision-note" class="b3-footnote"></span>
+      </form>
       <div class="modal-footer">
         <span id="modal-proof-line" class="mono tabular-nums">Verified in isolated Firecracker microVM</span>
         <span class="modal-kbd-hint">ESC to close · ← / → to browse designs</span>
@@ -363,13 +350,44 @@
     </div>
   </div>
 
+  <dialog id="export-dialog" aria-labelledby="export-heading" closedby="any">
+    <form method="dialog" class="pair-head">
+      <h2 id="export-heading" class="b3-heading">Export this design</h2>
+      <button class="b3-btn b3-btn-quiet" data-size="sm" aria-label="Close export">Close</button>
+    </form>
+    <p>One responsive HTML file with embedded artwork. Check the copy and replace section links with your own destinations.</p>
+    <div class="export-actions">
+          <button id="btn-copy-html" aria-label="Copy HTML" title="Copy HTML" class="b3-btn b3-btn-raised" data-size="sm" type="button">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+              <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7" />
+            </svg>
+            <span id="copy-html-label">Copy HTML</span>
+          </button>
+          <a id="btn-download-html" aria-label="Download HTML" title="Download HTML" class="b3-btn b3-btn-raised" data-size="sm" href="#" download>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 13h11" />
+            </svg>
+            <span>Download HTML</span>
+          </a>
+
+    </div>
+    <hr>
+    <h3 class="b3-heading">Deploy on B3IQ</h3>
+    <p>Download the project and unzip it. In that folder, use the B3IQ CLI to review the plan.</p>
+    <code>b3iq apply --dry-run</code>
+    <p>When you’re ready, the next command starts a paid service with link access.</p>
+    <code>b3iq apply --yes</code>
+    <a class="b3-btn b3-btn-brand" id="download-bundle" download>Download B3IQ project (.zip)</a>
+  </dialog>
+
   <!-- ── Persisted Runs History Drawer ───────────────────────────────────── -->
   <div id="history-modal" class="modal-backdrop" hidden aria-modal="true" role="dialog">
     <div class="history-sheet b3-card">
       <div class="history-head">
         <div>
           <h2 class="b3-heading">Saved Design Runs</h2>
-          <p class="b3-label">Persisted live runs in SQLite — click any run to replay instantly</p>
+          <p class="b3-label">Select a saved run to reopen its designs.</p>
         </div>
         <button id="btn-history-close" class="b3-btn b3-btn-quiet" data-size="sm" data-icon aria-label="Close history" type="button">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">

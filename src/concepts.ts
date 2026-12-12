@@ -13,6 +13,30 @@ type Concept = {
 
 const concepts: Concept[] = [
   {
+    match: /(?:ceramics?|pottery|clay).*(?:class|lesson|workshop|studio)|(?:learn|class|lesson|workshop|studio).*(?:ceramics?|pottery|clay)/i,
+    headline: [
+      "Take a turn at the wheel", "Start with a ball of clay", "A little time for clay", "Throw your first bowl",
+      "Get your hands muddy", "Find a pottery class", "What will you make?", "From soft clay to stoneware",
+      "Shape your first piece", "Learn the rhythm of the wheel", "Center the clay", "Pull up a stool",
+      "Turn a lump into a cup", "Learn pottery by making it", "Inside the pottery studio", "Make something to keep",
+    ],
+    action: ["Book a class", "Studio guide"],
+    sections: ["At the wheel", "Glazing", "Kiln firing", "Classes"],
+    notes: ["Learn to center the clay, open it up and pull an even wall.", "Choose a finish and see how the glaze changes in the kiln.", "Follow your piece from the first firing to the final glaze."],
+    motif:["Clay studio","Wheel","Classes"],
+  },
+  {
+    match: /bakery|baker |sourdough|croissants?|pastries/i,
+    headline: ["Fresh from the oven", "A loaf worth tearing into", "Flour, water and time", "Find your daily bread",
+      "Break bread together", "Baked for your table", "Meet the baker", "Our morning bake",
+      "Follow the rise", "Start the day with bread", "See what’s baking", "From dough to crust",
+      "A slice of the morning", "Save a loaf", "Inside the bakehouse", "Bread for this week"],
+    action:["See the bake", "Our process"],
+    sections:["The bake","Ingredients","Collection","Visit"],
+    notes:["Choose a loaf for today or save one for the weekend.", "Look through the grains, seeds and flours in each recipe.", "Check the pickup details before heading to the bakery."],
+    motif:["The bake","Bread","Bakery"],
+  },
+  {
     match: /\bstripe(?:\.com)?\b|payments?|checkout|billing/i,
     headline: [
       "Get paid across borders", "Meet your next customer", "The art of getting paid", "One checkout, many ways to pay",
@@ -88,8 +112,8 @@ function short(value: string, limit: number) {
 
 export function buildConcept(direction: ArtDirection, brand: string, input: string, isPitch: boolean, mutation?: string | null, variation?: number): DesignSpec {
   const brief = input.trim().replace(/\s+/g, " ");
-  const identity = short(brand, 22);
-  const topic = short(brief.replace(/^[^:]{2,22}:\s+/, "").replace(/^(?:make|design|build|create)\s+(?:me\s+)?(?:a\s+)?(?:landing page|website|site)\s+for\s+/i, "").replace(/[.!?]+$/, ""), 42) || identity;
+  const identity = short(brand, 32);
+  const topic = short(brief.split(/(?<=[.!?])\s+/)[0].replace(/^[^:]{2,32}:\s+/, "").replace(/^(?:make|design|build|create)\s+(?:me\s+)?(?:a\s+)?(?:landing page|website|site)\s+for\s+/i, "").replace(/[.!?]+$/, ""), 42) || identity;
   const subject = isPitch ? topic[0].toUpperCase() + topic.slice(1) : identity;
   const concept = conceptFor(brief);
   const fogHouse = /^Fog House: single-origin coffee subscriptions for remote teams$/i.test(brief);
@@ -100,20 +124,22 @@ export function buildConcept(direction: ArtDirection, brand: string, input: stri
     `Welcome to ${identity}`, `Get to know ${identity}`, `How ${identity} works`, `${subject}.`,
     `Introducing ${identity}`, `A guide to ${identity}`, `What’s new at ${identity}?`, `${identity} in focus`,
   ][index % 16];
-  const sections = fogHouse ? ["Coffee", "Origins", "Team plans", "Brew guide"] : concept?.sections ?? ["Overview", "Details", "Contact", "FAQ"];
+  const sections = fogHouse ? ["Coffee", "Origins", "Team plans", "Brew guide"] : concept?.sections ?? ["Overview", "Details", "Next steps", "FAQ"];
   const notes = fogHouse ? [
     "Give everyone on your team a monthly delivery of freshly roasted coffee.",
     "Taste a new single origin together every month, wherever work takes you.",
     "One team subscription. A bag of single-origin coffee at every doorstep each month.",
-  ] : concept?.notes ?? [short(brief, 74), `Explore ${identity} and see how to get started.`, `Get in touch with ${identity} for more information.`];
+  ] : concept?.notes ?? [subject, `Explore ${identity} and see how to get started.`, `Get in touch with ${identity} for more information.`];
   const first = (index + Math.floor(index / 16)) % 3;
   const [title, value, delta] = concept?.motif ?? [identity, short(subject, 14), "Preview"];
   const custom = isPitch && !/^(electric air taxi: Manhattan to JFK in 7 min)$/i.test(brief);
-  const offer = brief.replace(/^[^:]{2,22}:\s+/, "");
+  const offer = brief.replace(/^[^:]{2,32}:\s+/, "")
+    .replace(/^(?:make|design|build|create)\s+(?:me\s+)?(?:a\s+)?(?:landing page|website|site)\s+for\s+/i, "")
+    .split(/(?:,|\s)\s*(?:cta|use a |with a (?:warm|dark|light)|headline|primary button)\b/i)[0];
   const sentence = offer.split(/(?<=[.!?])\s+/)[0];
   const trimmed = sentence.length <= 112 ? sentence : short(sentence, 111).replace(/[,;:\s-]+$/, "") + "…";
   const copy = trimmed.replace(/^[a-z]/, c => c.toUpperCase());
-  const action = concept?.action ?? ["Explore", "Contact us"];
+  const action = concept?.action ?? ["Explore", "See details"];
   const ordered = [first, (first+1)%3, (first+2)%3];
   return {
     brand_name: identity,

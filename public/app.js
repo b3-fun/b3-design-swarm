@@ -6,7 +6,7 @@ B3UI.mount();
 const demoMode = document.body.dataset.mode === "demo";
 const state = {
   meta: null,
-  selectedScale: 36, // 16 | 36 | 64
+  selectedScale: 16, // 16 | 36 | 64
   densityMode: "cinema", // "cinema" | "detail"
   example: null,
   libraryOpen: false,
@@ -106,10 +106,8 @@ styleToggle.addEventListener("click", () => {
 });
 
 function getDisplayedRun() {
-  if (!state.originalRun) return state.libraryOpen ? null : state.example;
-  return state.activeView === "forked" && state.forkedRun
-    ? state.forkedRun
-    : state.originalRun;
+  if (state.forkedRun && state.activeView === "forked") return state.forkedRun;
+  return state.originalRun || (state.libraryOpen ? null : state.example);
 }
 
 function resolveGridColumns(targetCount) {
@@ -232,6 +230,8 @@ function rescaleAllVisibleFrames() {
 function renderPresets() {
   const presets = [
     { id: "fog-house", label: "Fog House", input: els.promptInput.defaultValue },
+    { id: "kiln", label: "Ceramics", input: 'Clay Club: evening pottery classes for beginners. Warm, editorial photography. CTA "Book a class".' },
+    { id: "trail", label: "Alpine lodge", input: 'North Pass: a cabin retreat for hikers. Forest green accents, big photos. CTA "Find a cabin".' },
     ...(state.meta?.presets ?? []),
   ];
   els.presetsList.innerHTML = "";
@@ -375,7 +375,8 @@ function renderContribution(run, agent) {
     if (agent.status === "verifying") line("HTML", "Checking the compiled page");
     return;
   }
-  if (spec.headline_source) {
+  if (spec.exact_headline) line("Headline", "Requested wording");
+  else if (spec.headline_source) {
     const fallback = spec.headline_source === "template";
     line("Headline", fallback ? "Template fallback" : demo ? "Simulated response" : "Model response", fallback ? "warning" : "quiet");
   }
@@ -399,12 +400,12 @@ function renderFullView() {
   styleToggle.textContent = state.libraryOpen ? "View examples" : "Styles";
   els.infraDrawer.hidden = !run || example;
   els.btnInfraJump.hidden = !run || example;
-  els.viewTabs.hidden = !hasForked;
+  els.viewTabs.hidden = !hasForked || !state.originalRun;
   if (hasForked && state.originalRun) {
     const isForkTab = state.activeView === "forked";
     els.tabOriginal.classList.toggle("active", !isForkTab);
     els.tabOriginal.setAttribute("aria-selected", String(!isForkTab));
-    els.tabOriginal.textContent = `${state.originalRun.target_count} Originals`;
+    els.tabOriginal.textContent = state.originalRun.mode === "example" ? "Examples" : "Previous";
     els.tabForked.classList.toggle("active", isForkTab);
     els.tabForked.setAttribute("aria-selected", String(isForkTab));
     els.tabForked.textContent = `16 Forked Variations (${state.forkedRun.completed_count}/16)`;
@@ -726,16 +727,36 @@ h2{font-size:16px;letter-spacing:-.02em;margin:10px 12px 14px} details{padding:1
 </body></html>`;
 }
 
-document.getElementById("download-comparison").addEventListener("click", () => {
+const exportDialog = document.getElementById("export-dialog");
+const revisionInput = document.getElementById("revision-input");
+const pageURL = (run, item) => `/api/runs/${encodeURIComponent(run.id)}/agents/${item.agent_index}/`;
+async function portable(run,item) {
+  if (!item.html.includes("url(/photos/")) return item.html;
+  const result = await fetch(pageURL(run,item) + "html");
+  if (!result.ok) throw Error("Could not load portable HTML");
+  return result.text();
+}
+document.getElementById("download-comparison").addEventListener("click", async (event) => {
   const run = getDisplayedRun();
   if (!run || run.id !== comparisonId || choices.length !== 2) return;
   const agents = choices.map(index => run.agents.find(a => a.agent_index === index));
   if (!agents.every(item => item?.html)) return;
-  const file = new Blob([comparisonDocument(run, agents)], { type: "text/html;charset=utf-8" });
+  const button = event.currentTarget;
+  button.disabled = true;
+  const selected = [...choices];
+  let pages;
+  try {
+    pages = await Promise.all(agents.map(async item=>({...item,html:await portable(run,item)})));
+  } catch {
+    return B3UI.alert("Could not load both designs. Please retry.");
+  } finally {
+    button.disabled = false;
+  }
+  const file = new Blob([comparisonDocument(run, pages)], { type: "text/html;charset=utf-8" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(file);
   const brand = agents[0].spec?.brand_name?.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 36);
-  link.download = `${brand || "design"}-comparison-${choices.map(i => i + 1).join("-")}.html`;
+  link.download = `${brand || "design"}-comparison-${selected.map(i => i + 1).join("-")}.html`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 });
@@ -1056,9 +1077,9 @@ async function startNewRun(input, count) {
   }
 }
 
-async function launchForkFromTile(parentRunId, agentIndex) {
-  if (els.btnLaunch.disabled || !state.originalRun) return;
-  closePreviewModal();
+async function launchForkFromTile(parentRunId, agentIndex, revision = "") {
+  const parent = getDisplayedRun();
+  if (els.btnLaunch.disabled || parent?.id !== parentRunId) return;
   stopActiveStream();
   const activity = beginDesignActivity(true, 16);
   setBusyUi(true, "Creating variations…");
@@ -1067,13 +1088,15 @@ async function launchForkFromTile(parentRunId, agentIndex) {
     const res = await fetch(`/api/runs/${encodeURIComponent(parentRunId)}/fork-winner`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent_index: agentIndex }),
+      body: JSON.stringify({ agent_index: agentIndex, revision }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: "Fork failed" }));
       throw new Error(err.detail || "Fork failed");
     }
     const { run } = await res.json();
+    closePreviewModal();
+    state.originalRun = parent;
     state.forkedRun = run;
     state.activeView = "forked";
     state.runStartedPerf = performance.now();
@@ -1083,6 +1106,7 @@ async function launchForkFromTile(parentRunId, agentIndex) {
     setBusyUi(false);
     activity?.end("Could not start variations", {tone:"error"});
     setLiveStatus("error", "Could not start variations. Try again.");
+    if (!els.previewModal.hidden) document.getElementById("revision-note").textContent = "Could not start variations. Try again.";
   }
 }
 
@@ -1114,6 +1138,26 @@ function attachRunStream(runId, slot, activity) {
     else state.originalRun = r;
   };
 
+  function snapshot(run) {
+    if (!run || !activity?.snapshot || state.sse !== es) return;
+    activity.snapshot({
+      agents:run.agents.map(a=>({
+        key:String(a.agent_index), label:a.direction_name, group:a.direction_category,
+        status:a.status, detail:a.spec?.html_check === "matched" ? "HTML matched" : statusLabel(a.status),
+        ms:a.total_ms ?? undefined,
+        inspect:()=>{
+          if (getDisplayedRun()?.id !== run.id) {
+            if (state.originalRun?.id !== run.id && state.forkedRun?.id !== run.id) return;
+            state.activeView = state.originalRun?.id === run.id ? "original" : "forked";
+            renderFullView();
+          }
+          inspectDesigner(a.agent_index);
+        }
+      })),
+      vms:run.vms_spawned, released:run.vms_cleaned,
+      costUsd:run.mode === "live" && run.status === "completed" ? run.cost_usd : undefined,
+    });
+  }
   const seen = new Set();
   function once(key, section, label, detail, tone = "info") {
     if (seen.has(key) || state.sse !== es) return;
@@ -1123,6 +1167,7 @@ function attachRunStream(runId, slot, activity) {
   function complete(run) {
     if (state.sse !== es || !run) return;
     setSlotRun(run);
+    snapshot(run);
     const {ready, checked, unconfirmed, fallback, partial} = designResults(run);
     const demo = run.mode === "demo";
     const incomplete = run.vms_cleaned < run.vms_spawned;
@@ -1157,6 +1202,7 @@ function attachRunStream(runId, slot, activity) {
       run.status = "failed";
       for (const agent of run.agents) if (agent.status !== "ready") agent.status = "failed";
     }
+    snapshot(run);
     const label = disconnected ? "Updates disconnected" : "Run stopped";
     activity?.end(label, {tone:disconnected ? "warning" : "error"});
     stopActiveStream();
@@ -1178,6 +1224,7 @@ function attachRunStream(runId, slot, activity) {
     setSlotRun(run);
     if (run.status === "completed") return complete(run);
     if (run.status === "failed") return fail();
+    snapshot(run);
     once("snapshot", "Designers", `${metric(run.target_count)} directions assigned`,
       run.kind === "fork16" ? "Reusing the selected design" : run.input_kind === "url" ? "Reading site context" : "Using the supplied brief");
     if (run.parent_sandbox_id) {
@@ -1195,6 +1242,7 @@ function attachRunStream(runId, slot, activity) {
     const { vms_cleaned } = JSON.parse(ev.data).payload;
     const run = getSlotRun();
     run.vms_cleaned = vms_cleaned;
+    snapshot(run);
     if (getDisplayedRun()?.id === run.id) els.kpiCleaned.textContent = `${vms_cleaned}/${run.vms_spawned}`;
   });
 
@@ -1219,6 +1267,7 @@ function attachRunStream(runId, slot, activity) {
     run.boot_ms = data.payload.boot_ms;
     run.seed_ms = data.payload.seed_ms;
     run.vms_spawned = 1;
+    snapshot(run);
     once("parent","Sandbox","Base workspace ready",`${metric(run.boot_ms)} ms to boot · ${metric(run.seed_ms)} ms to seed`);
     setLiveStatus("warning", "Preparing designers…");
     if (getDisplayedRun()?.id === run.id) {
@@ -1248,6 +1297,7 @@ function attachRunStream(runId, slot, activity) {
         agt.status = "designing";
       }
     }
+    snapshot(run);
     setLiveStatus(
       "live",
       `Wave ${data.payload.wave_index + 1}/${data.payload.total_waves} · ${run.vms_spawned} VMs spawned`,
@@ -1278,6 +1328,7 @@ function attachRunStream(runId, slot, activity) {
       once("verify", "Validation", "Checking compiled HTML", "Checking structure, graphics and the file digest");
     }
     if (data.payload.sandbox_id) agt.sandbox_id = data.payload.sandbox_id;
+    snapshot(run);
     if (getDisplayedRun()?.id === run.id) {
       const node = els.burstNodes.querySelector(`[data-index="${agt.agent_index}"]`);
       if (node && node.dataset.state !== "ready") node.dataset.state = agt.status;
@@ -1294,6 +1345,7 @@ function attachRunStream(runId, slot, activity) {
     const idx = run.agents.findIndex((a) => a.agent_index === updated.agent_index);
     if (idx !== -1) run.agents[idx] = updated;
     run.completed_count = data.payload.completed_count;
+    snapshot(run);
     if (run.completed_count === 1 || run.completed_count === run.target_count / 2) {
       once("ready"+run.completed_count, "Designers", `${metric(run.completed_count)} of ${metric(run.target_count)} ready`,
         "Open a finished page while the others build");
@@ -1370,13 +1422,13 @@ function inspectDesigner(index) {
   const demo = run.mode === "demo";
   const ms = n => n == null ? "" : `${Math.round(n)} ms`;
   const rows = [
-    ["Request", run.input], ["Direction", direction?.brief], ["Variation", recipe?.instruction],
+    ["Request", run.input], ...(spec?.revisions ?? []).map(edit=>["Edit",edit]), ["Direction", direction?.brief], ["Variation", recipe?.instruction],
     ["Status", run.mode === "example" ? "Example · No run" : [demo ? "Simulation" : run.model, statusLabel(agent.status), ms(agent.total_ms)].filter(Boolean).join(" · ")],
     ["Headline", spec?.headline], ["Supporting copy", spec?.subheadline],
-    ["Actions", spec && [spec.cta_primary, spec.cta_secondary].join(" · ")],
+    ["Actions", spec && [spec.cta_primary, spec.cta_secondary].filter(Boolean).join(" · ")],
     ["Inference", ms(agent.infer_ms)], ["Check time", ms(agent.exec_ms)],
     ["Tokens", !demo && agent.prompt_tokens ? `${agent.prompt_tokens} in · ${agent.completion_tokens} out` : ""],
-    ["Page", agent.byte_size ? `${(agent.byte_size/1024).toFixed(1)} KB · ${agent.svg_count} SVG · ${agent.broken_img_count} broken images` : ""],
+    ["Page", agent.byte_size ? `${(agent.byte_size/1024).toFixed(1)} KB HTML · ${agent.svg_count} SVG${agent.html?.includes("url(/photos/") ? " · Photo embedded on export" : ""}` : ""],
     ["Sandbox", agent.sandbox_id], ["SHA-256", agent.sha256],
   ];
   designer.dataset.index = String(index);
@@ -1430,7 +1482,13 @@ function openPreviewModal(agentIndex) {
   els.modalIframe.srcdoc = agt.html;
   releaseExampleLink();
   const example = run.mode === "example";
-  els.btnForkWinner.hidden = example;
+  revisionInput.value = "";
+  document.getElementById("revision-note").textContent = demoMode ? "Simulation · Try color, type or a quoted CTA" : "16 designs · Uses credits · Public edits only";
+  document.getElementById("fork-winner-label").textContent = "Vary ×16";
+  const thread = document.getElementById("revision-thread");
+  thread.textContent = (agt.spec?.revisions || []).map((edit,i)=>`${i+1}. ${edit}`).join("   ·   ");
+  thread.hidden = !thread.textContent;
+  document.getElementById("download-bundle").href = pageURL(run,agt)+"package.zip";
   compareExample.hidden = !example;
   document.getElementById("btn-designer").textContent = example ? "Details" : "Agent";
   els.btnDownloadHtml.download = example ? `fog-house-${agt.direction_id}.html` : "";
@@ -1560,7 +1618,9 @@ async function loadPersistedRun(runId) {
     if (run.kind === "fork16") {
       state.forkedRun = run;
       state.activeView = "forked";
-      if (run.parent_run_id && state.originalRun?.id !== run.parent_run_id) {
+      if (run.parent_run_id === "example-fog-house") state.originalRun = state.example || await optionalData("/api/example");
+      else if (run.parent_run_id && state.originalRun?.id !== run.parent_run_id) {
+        state.originalRun = null;
         const parentRes = await fetch(`/api/runs/${encodeURIComponent(run.parent_run_id)}`);
         if (parentRes.ok) {
           const parentData = await parentRes.json();
@@ -1704,7 +1764,7 @@ function bindEvents() {
     const agt = run?.agents.find((a) => a.agent_index === state.modalAgentIndex);
     if (!agt?.html) return;
     try {
-      await navigator.clipboard.writeText(agt.html);
+      await navigator.clipboard.writeText(await portable(run,agt));
       els.copyHtmlLabel.textContent = "Copied!";
       setTimeout(() => {
         els.copyHtmlLabel.textContent = "Copy HTML";
@@ -1714,14 +1774,25 @@ function bindEvents() {
     }
   });
 
-  els.btnForkWinner.addEventListener("click", () => {
+  document.getElementById("btn-export").onclick = () => exportDialog.showModal();
+  revisionInput.oninput = () => {
+    document.getElementById("fork-winner-label").textContent = revisionInput.value.trim() ? "Refine ×16" : "Vary ×16";
+  };
+  revisionInput.onkeydown = e => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      revisionInput.form.requestSubmit();
+    }
+  };
+  document.getElementById("revision-form").onsubmit = event => {
+    event.preventDefault();
     const run = getDisplayedRun();
     if (!run || state.modalAgentIndex === null) return;
-    void launchForkFromTile(run.id, state.modalAgentIndex);
-  });
+    void launchForkFromTile(run.id, state.modalAgentIndex,revisionInput.value.trim());
+  };
 
   document.addEventListener("keydown", (e) => {
-    if (designer.open) return;
+    if (designer.open || exportDialog.open || e.target === revisionInput && e.key !== "Escape") return;
     if (e.key === "Escape") {
       if (comparison.open) return;
       if (choosing) compare.click();
@@ -1779,7 +1850,8 @@ function boot() {
   initTheme();
   initTileScaling();
   bindEvents();
-  setSelectedScale(36);
+  setSelectedScale(16);
+  if (!demoMode) document.getElementById("brief-notice").textContent += " · Live runs use credits";
   document.body.classList.toggle("offline", demoMode);
   setLiveStatus("live", demoMode ? "Ready" : "Live mode");
   renderPresets();

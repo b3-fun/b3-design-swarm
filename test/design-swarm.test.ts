@@ -748,3 +748,66 @@ test("checked model headlines outrank templates and recovered copy stays labeled
     db.close();
   }
 });
+
+test("brief art choices, local photos and standalone exports agree without SSE image bloat", async () => {
+  const { app, db, orchestrator } = makeTestHarness();
+  try {
+    const input = 'Clay Club: pottery classes for beginners. Dark background, photography and coral accents. CTA "Book a class".';
+    const run = await orchestrator.launchRun({input,count:16}).completion;
+    assert.equal(run.status,"completed");
+    assert.equal(new Set(run.agents.map(a=>a.spec?.headline)).size,16);
+    const files = new Set<string>();
+    for (const a of run.agents) {
+      assert.equal(a.spec?.art?.accent,"#ff6457");
+      assert.equal(a.spec?.cta_primary,"Book a class");
+      assert.match(a.html!,/--paper:#111315/);
+      assert.doesNotMatch(a.html!, /data:image\/webp|<script|<img/i);
+      const file = /url\((\/photos\/(?:clay|pottery)\.webp)\)/.exec(a.html!)?.[1];
+      assert.ok(file);
+      files.add(file);
+    }
+    assert.equal(files.size,2);
+    for (const file of files) assert.equal((await app.request(file)).headers.get("content-type"),"image/webp");
+    assert.equal((await app.request("/photos/absent.webp")).status,404);
+    const path = `/api/runs/${run.id}/agents/2/`;
+    const html = await (await app.request(path+"html?download=1")).text();
+    assert.match(html,/data:image\/webp;base64,/);
+    assert.doesNotMatch(html,/url\(\/photos/);
+    const zip = await app.request(path+"package.zip");
+    assert.equal(zip.headers.get("content-type"),"application/zip");
+    const bytes = Buffer.from(await zip.arrayBuffer());
+    assert.equal(bytes.readUInt32LE(0),0x04034b50);
+    assert.ok(bytes.includes(html));
+    assert.ok(bytes.includes("access: link"));
+    assert.ok(bytes.includes("b3iq apply --dry-run"));
+    assert.equal(bytes.readUInt32LE(bytes.length-22),0x06054b50);
+  } finally { db.close(); }
+});
+
+test("edits branch from examples, retain selected copy and stay scoped to the new run", async () => {
+  const {app,db,orchestrator} = makeTestHarness();
+  try {
+    const edit = (id:string,revision:string) => app.request(`/api/runs/${id}/fork-winner`,{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({agent_index:0,revision})
+    });
+    const id = "example-fog-house";
+    assert.equal((await edit(id,"x".repeat(321))).status,400);
+    assert.equal(db.countRuns(),0);
+    const first = 'Dark mode and coral accents. Headline "Meet the growers".';
+    const second = 'No images. CTA "Try <script>coffee</script>".';
+    const started = await edit(id,first);
+    assert.equal(started.status,201);
+    const run = await orchestrator.waitForRun((await started.json() as {run:{id:string}}).run.id);
+    assert.equal(run?.agents[0].spec?.headline,"Meet the growers");
+    const next = await orchestrator.launchForkWinner(run!.id,0,second).completion;
+    const selected = next.agents[0];
+    assert.deepEqual(selected.spec?.revisions,[first,second]);
+    assert.equal(selected.direction_id,run!.agents[0].direction_id);
+    assert.equal(selected.spec?.headline,"Meet the growers");
+    assert.deepEqual(selected.spec?.art,{bg:"#111315",accent:"#ff6457",monochrome:false,image:"none"});
+    assert.match(selected.html!,/Try &lt;script&gt;coffee&lt;\/script&gt;/);
+    assert.doesNotMatch(selected.html!,/<script|url\(\/photos/);
+    assert.equal(next.vms_spawned,next.vms_cleaned);
+    assert.equal(db.getRun(run!.id)?.agents[0].spec?.revisions?.length,1);
+  } finally { db.close(); }
+});
