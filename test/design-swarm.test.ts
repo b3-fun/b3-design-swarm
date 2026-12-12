@@ -201,6 +201,30 @@ test("64-designer Mega Wall pipelined swarm spawns 65 VMs (8x8 waves) and cleans
   db.close();
 });
 
+test("early launch knows its mode and resolves the typed preset without a metadata request", async () => {
+  const { config, db, orchestrator, app } = makeTestHarness();
+  try {
+    const live = createApp({ config: { ...config, demoMode: false }, db, orchestrator });
+    for (const path of ["/", "/index.html"]) {
+      assert.match(await (await app.request(path)).text(), /<body data-mode="demo">/);
+      assert.match(await (await live.request(path)).text(), /<body data-mode="live">/);
+    }
+
+    const response = await app.request("/api/runs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input: PRESETS[0]!.input, count: 16 }),
+    });
+    assert.equal(response.status, 201);
+    const { run } = await response.json() as { run: { id: string } };
+    const result = await orchestrator.waitForRun(run.id);
+    assert.equal(result?.preset_id, PRESETS[0]!.id);
+    assert.equal(result?.completed_count, 16);
+  } finally {
+    db.close();
+  }
+});
+
 test("Hono HTTP API routes, default 36 count, SSE stream, Fork Winner x16, and /api/eval all succeed", async () => {
   const { db, orchestrator, app } = makeTestHarness();
 

@@ -409,7 +409,11 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
           },
         });
       }
-      const text = fs.readFileSync(filePath, "utf8");
+      let text = fs.readFileSync(filePath, "utf8");
+      // Launch and Activity must know the mode before optional catalog requests finish.
+      if (meta.file === "index.html") {
+        text = text.replace("__STUDIO_MODE__", config.demoMode ? "demo" : "live");
+      }
       return new Response(text, {
         status: 200,
         headers: {

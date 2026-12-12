@@ -1,6 +1,7 @@
 // Design Swarm Studio v2 — 36-Site 6×6 Cinema Wall, 64-Site 8×8 Mega Wall & 16-Way Fork Winner
 // Streams 16 / 36 / 64 live Firecracker microVM designers onto a scaled <iframe> mosaic.
 
+const demoMode = document.body.dataset.mode === "demo";
 const state = {
   meta: null,
   selectedScale: 36, // 16 | 36 | 64
@@ -123,11 +124,12 @@ function getShortName(directionId, fallbackName) {
 
 // ── Theme Toggle ──────────────────────────────────────────────────────────────
 function initTheme() {
-  const saved = localStorage.getItem("b3-design-swarm-theme") || "light";
+  let saved;
+  try { saved = localStorage.getItem("b3-design-swarm-theme"); } catch { /* Storage may be disabled. */ }
   applyTheme(saved);
   els.btnTheme.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    localStorage.setItem("b3-design-swarm-theme", next);
+    try { localStorage.setItem("b3-design-swarm-theme", next); } catch { /* Keep this tab usable. */ }
     applyTheme(next);
   });
 }
@@ -228,7 +230,7 @@ function rescaleAllVisibleFrames() {
 function renderPresets() {
   const presets = [
     { id: "fog-house", label: "Fog House", input: els.promptInput.defaultValue },
-    ...state.meta.presets,
+    ...(state.meta?.presets ?? []),
   ];
   els.presetsList.innerHTML = "";
   for (const preset of presets) {
@@ -261,7 +263,7 @@ const metric = n => Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
 function beginDesignActivity(fork, count) {
   const feed = window.B3Activity?.start({
     title: fork ? "Creating 16 variations" : `Designing ${count} pages`,
-    mode: state.meta?.demo_mode ? "demo" : "live",
+    mode: demoMode ? "demo" : "live",
   });
   feed?.log("Brief", fork ? "Requested variations of one design" : "Requested parallel design directions",
     {detail: `${count} independent layouts`});
@@ -270,7 +272,7 @@ function beginDesignActivity(fork, count) {
 
 let exampleRecorded = false;
 function noteExample(run) {
-  if (run?.mode !== "example" || exampleRecorded || !window.B3Activity) return;
+  if (run?.mode !== "example" || exampleRecorded || els.btnLaunch.disabled || !window.B3Activity) return;
   exampleRecorded = true;
   const feed = window.B3Activity.start({title:"Exploring example designs", mode:"sample"});
   feed.log("Examples", "Opened a prebuilt gallery", {detail:"Six portable layouts · No live run"});
@@ -386,8 +388,9 @@ function renderFullView() {
   paintProgress(run);
   const hasForked = Boolean(state.forkedRun);
   const example = run?.mode === "example";
+  els.wallProgressPill.hidden = false;
   els.designGrid.classList.toggle("examples", example);
-  styleToggle.hidden = !state.example || !!state.originalRun;
+  styleToggle.hidden = !state.example || !state.meta || !!state.originalRun;
   styleToggle.textContent = state.libraryOpen ? "View examples" : "Styles";
   els.infraDrawer.hidden = !run || example;
   els.btnInfraJump.hidden = !run || example;
@@ -580,7 +583,7 @@ function renderSpeedRace(run, elapsedMs = null) {
   if (elapsedMs != null) els.kpiClock.textContent = `${(elapsedMs / 1000).toFixed(1)}s`;
   const seconds = (run.total_ms || 0) / 1000;
   const estimate = run.legacy_est_s;
-  comparison.hidden = run.mode === "demo" || state.meta?.demo_mode ||
+  comparison.hidden = run.mode === "demo" || demoMode ||
     run.status !== "completed" || !(seconds > 0) || !(estimate > 0);
   if (comparison.hidden) return;
 
@@ -1009,19 +1012,20 @@ function renderInfraProof(run) {
 }
 
 // ── Launch & SSE Live Streaming ───────────────────────────────────────────────
-async function startNewRun(input, presetId = null, count = state.selectedScale) {
+async function startNewRun(input, count) {
   const trimmed = input.trim();
-  if (!trimmed) return;
+  if (!trimmed || els.btnLaunch.disabled) return;
 
   stopActiveStream();
   const activity = beginDesignActivity(false, count);
-  setBusyUi(true, state.meta?.demo_mode ? "Simulating…" : "Starting designers…");
+  setBusyUi(true, demoMode ? "Simulating…" : "Starting designers…");
 
   try {
     const res = await fetch("/api/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: trimmed, preset_id: presetId, count }),
+      // The server resolves preset inputs. Freeform briefs work even before /api/meta loads.
+      body: JSON.stringify({ input: trimmed, count }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: "Launch failed" }));
@@ -1484,12 +1488,15 @@ function browseModal(delta) {
 }
 
 // ── History Loader & Instant Replay ───────────────────────────────────────────
+let historyRequest = 0;
 async function refreshHistoryList() {
+  const request = ++historyRequest;
   try {
     const res = await fetch("/api/runs?limit=25");
     if (!res.ok) return;
     const data = await res.json();
-    state.runsHistory = data.runs || [];
+    if (request !== historyRequest || !Array.isArray(data?.runs)) return;
+    state.runsHistory = data.runs;
     els.historyCount.textContent = String(state.runsHistory.length);
     renderHistoryModalList();
   } catch {
@@ -1617,10 +1624,11 @@ function bindEvents() {
     if (item) inspectDesigner(Number(item.dataset.designer));
   });
   for (const btn of els.scaleSelector.querySelectorAll("button")) {
+    btn.disabled = false;
     btn.addEventListener("click", () => {
       const next = Number(btn.dataset.scale);
       setSelectedScale(next);
-      if (!getDisplayedRun()) renderIdleCatalog();
+      if (!getDisplayedRun() && state.meta && !els.btnLaunch.disabled) renderIdleCatalog();
     });
   }
 
@@ -1637,12 +1645,9 @@ function bindEvents() {
 
   els.launchForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const val = els.promptInput.value.trim();
-    if (!val) return;
-    const presetId = state.meta.presets.find(p => p.input === val)?.id ?? null;
-    highlightActivePreset();
-    void startNewRun(val, presetId, state.selectedScale);
+    void startNewRun(els.promptInput.value, state.selectedScale);
   });
+  els.btnLaunch.disabled = false;
 
   els.tabOriginal.addEventListener("click", () => {
     state.activeView = "original";
@@ -1717,34 +1722,58 @@ function bindEvents() {
   });
 }
 
-async function boot() {
+// Catalog, gallery and saved runs are independent enhancements. A late response
+// must never replace the active wall, selection, brief or run status.
+async function optionalData(path) {
+  try {
+    const res = await fetch(path);
+    if (res.ok) return await res.json();
+  } catch {
+    // Generation still works without these optional resources.
+  }
+  return null;
+}
+
+async function loadCatalog() {
+  const data = await optionalData("/api/meta");
+  if (![data?.presets, data?.directions, data?.mutations].every(items =>
+    Array.isArray(items) && items.every(item => item && typeof item === "object")
+  )) return;
+  state.meta = data;
+  renderPresets();
+  if (state.example && !state.originalRun) styleToggle.hidden = false;
+}
+
+async function loadExamples() {
+  const example = await optionalData("/api/example");
+  if (example?.mode !== "example" || !Array.isArray(example.agents) || !example.agents.length ||
+      !example.agents.every(agent => agent?.html && agent.direction_name)) return;
+  state.example = example;
+  if (!state.originalRun) renderFullView();
+}
+
+async function loadStudio() {
+  await Promise.all([loadCatalog(), loadExamples()]);
+  if (state.originalRun || state.example) return;
+  if (state.meta) renderIdleCatalog();
+  else {
+    els.wallTitle.textContent = "Examples unavailable";
+    els.wallProgressPill.hidden = true;
+  }
+}
+
+function boot() {
   initTheme();
   initTileScaling();
   bindEvents();
   setSelectedScale(36);
-
-  const [metaRes, runsRes, exampleRes] = await Promise.all([
-    fetch("/api/meta"),
-    fetch("/api/runs?limit=25"),
-    fetch("/api/example").catch(() => null),
-  ]);
-  if (exampleRes?.ok) state.example = await exampleRes.json();
-  if (metaRes.ok) {
-    state.meta = await metaRes.json();
-    document.body.classList.toggle("offline", Boolean(state.meta.demo_mode));
-    if (!state.meta.demo_mode && !els.btnLaunch.disabled) setLiveStatus("live", "Live mode");
-    renderPresets();
-  }
-  if (runsRes.ok) {
-    const runsData = await runsRes.json();
-    state.runsHistory = runsData.runs || [];
-    els.historyCount.textContent = String(state.runsHistory.length);
-    renderHistoryModalList();
-
-  }
-
-  // Saved runs stay in Runs. A shared deployment always opens with the same brief.
-  renderFullView();
+  document.body.classList.toggle("offline", demoMode);
+  setLiveStatus("live", demoMode ? "Ready" : "Live mode");
+  renderPresets();
+  void refreshHistoryList();
+  void loadStudio().catch(() => {
+    if (!state.originalRun && !els.btnLaunch.disabled) setLiveStatus("warning", "Examples unavailable");
+  });
 }
 
-void boot().catch(() => setLiveStatus("error", "Unable to load designs. Refresh to retry."));
+boot();
