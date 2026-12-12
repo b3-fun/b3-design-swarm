@@ -670,8 +670,8 @@ export class DesignSwarmOrchestrator {
             const infer = await this.#chatWithRetry(
               inferSem,
               messages,
-              isFork16 ? 0.72 : 0.68,
-              260,
+              isFork16 ? 0.85 : 0.84,
+              280,
               signal,
             );
             return {

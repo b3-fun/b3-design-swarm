@@ -47,26 +47,35 @@ print(json.dumps({
 }))
 `;
 
-/**
- * Compact ~180-token prompt so 36 or 64 concurrent inferences on b3os/default
- * stream through a 16-wide semaphore in ~3–6s total while producing distinct copy.
- */
+const CREATIVE_ANGLES = [
+  "radical simplicity", "raw speed", "timeless luxury", "modular craft", "challenger rebellion",
+  "institutional scale", "architectural poise", "editorial drama", "luminous clarity", "human warmth",
+  "hardware precision", "noir minimalism", "unstoppable velocity", "clinical reliability", "front-page proof",
+  "bold contrast", "nordic calm", "tokyo precision", "quant alpha", "artisan heritage",
+  "aerospace rigor", "manifesto energy", "structural clarity", "creative studio", "swiss horology",
+  "live telemetry", "botanical grace", "golden hour launch", "monumental scale", "hacker terminal",
+  "founder conviction", "monolithic power", "electric momentum", "joyful simplicity", "undeniable data",
+  "quantum leap",
+] as const;
+
 export function buildAgentMessages(direction: ArtDirection, ctx: BriefContext): ChatMessage[] {
   const facts = buildSourceBrief(ctx);
+  const angle = CREATIVE_ANGLES[direction.index % CREATIVE_ANGLES.length];
   return [
     {
       role: "system",
       content:
-        "You are an elite creative director. Return ONLY one minified valid JSON object, no markdown fences, no commentary. Copy must be punchy, original, specific to the brand, and strictly brief.",
+        "You are an elite creative director. Return ONLY one minified valid JSON object, no markdown fences, no commentary. NEVER copy the source website's existing tagline verbatim — invent a fresh, unforgettable headline tailored to your assigned art direction and creative angle.",
     },
     {
       role: "user",
       content: [
         `Brand: ${ctx.brandName} (${ctx.displayTitle})`,
-        `Context: ${facts}`,
+        `Facts: ${facts}`,
         `Style #${direction.index + 1}: ${direction.name} (${direction.category}) — ${direction.brief}`,
+        `Creative angle: ${angle}. Invent an ORIGINAL 3-7 word headline (NEVER reuse the existing site tagline).`,
         `Return minified JSON with exact keys:`,
-        `{"brand":"<=18c","eyebrow":"2-3 words","headline":"4-7 punchy words <=52c","subheadline":"1 sharp sentence <=105c","cta1":"2-3 words","cta2":"2-3 words","stats":[["val","2w label"],["val","2w label"],["val","2w label"]],"features":[["tag","2-3w title","<=64c"],["tag","2-3w title","<=64c"],["tag","2-3w title","<=64c"]],"motif":["2-3w chart title","hero metric","delta"]}`,
+        `{"brand":"<=18c","eyebrow":"2-3 words","headline":"original 3-7 words <=50c","subheadline":"1 sharp original sentence <=105c","cta1":"2-3 words","cta2":"2-3 words","stats":[["val","2w label"],["val","2w label"],["val","2w label"]],"features":[["tag","2-3w title","<=64c"],["tag","2-3w title","<=64c"],["tag","2-3w title","<=64c"]],"motif":["2-3w chart title","hero metric","delta"]}`,
       ].join("\n"),
     },
   ];
