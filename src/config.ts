@@ -60,7 +60,7 @@ export function loadConfig(
     scrapeTimeoutMs: parsePositiveInt(env.SCRAPE_TIMEOUT_MS, 9_000),
     // Leave headroom on shared inference. Queue the remaining designers locally
     // instead of spending both attempts while the initial wave is still running.
-    inferConcurrency: Math.min(16, parsePositiveInt(env.INFER_CONCURRENCY, 12)),
+    inferConcurrency: Math.min(16, parsePositiveInt(env.INFER_CONCURRENCY, 8)),
     demoMode: demoFlag,
     selfSandboxId: env.B3IQ_SANDBOX_ID?.trim() || env.B3OS_SANDBOX_ID?.trim() || null,
   };

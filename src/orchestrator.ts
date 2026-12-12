@@ -476,7 +476,10 @@ export class DesignSwarmOrchestrator {
         this.#inference.release();
       }
       // A backing-off call must not occupy a model slot.
-      await delay(380 * (attempt + 1), undefined, { signal });
+      // The first wave can occupy the pool for ~2s. An immediate retry
+      // exhausts both attempts while those same requests are still running.
+      const busy = lastErr instanceof B3IQError && [429, 503].includes(lastErr.status);
+      await delay(busy ? 2100 : 380, undefined, { signal });
     }
     throw lastErr;
   }
