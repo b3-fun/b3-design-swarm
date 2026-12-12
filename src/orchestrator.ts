@@ -718,6 +718,7 @@ export class DesignSwarmOrchestrator {
         signal.throwIfAborted();
         if (result.scrape) briefCtx.scrape = result.scrape;
         startInference();
+        this.#emit(run.id, "inference_started", { count: inferPromises.size });
       });
       const [scrapeRes, parentRes] = await Promise.all([scrapePromise, parentPromise, inference])
         .catch(async (error) => {
@@ -864,10 +865,13 @@ export class DesignSwarmOrchestrator {
                 });
 
                 let execMs = 0;
-                let verifiedBytes = compiled.byte_size;
-                let verifiedSvgs = compiled.svg_count;
-                let verifiedBrokenImgs = compiled.broken_img_count;
-                let verifiedSha = compiled.local_sha256;
+                // Preserve compiler measurements on every path. A failed
+                // check must never replace the hash of the actual download.
+                const verifiedBytes = compiled.byte_size;
+                const verifiedSvgs = compiled.svg_count;
+                const verifiedBrokenImgs = compiled.broken_img_count;
+                const verifiedSha = compiled.local_sha256;
+                spec.html_check = "unconfirmed";
 
                 if (agt.sandbox_id) {
                   const execStart = performance.now();
@@ -885,11 +889,10 @@ export class DesignSwarmOrchestrator {
                     );
                     execMs = roundMs(performance.now() - execStart);
                     const parsedOut = safeParseVerifyStdout(execRes.stdout);
-                    if (parsedOut) {
-                      verifiedBytes = parsedOut.bytes;
-                      verifiedSvgs = parsedOut.svg_count;
-                      verifiedBrokenImgs = parsedOut.broken_img_count;
-                      verifiedSha = parsedOut.sha256;
+                    if (execRes.exit_code === 0 && !execRes.timed_out && parsedOut?.ok &&
+                        parsedOut.bytes === verifiedBytes && parsedOut.sha256 === verifiedSha &&
+                        parsedOut.svg_count === verifiedSvgs && parsedOut.broken_img_count === verifiedBrokenImgs) {
+                      spec.html_check = "matched";
                     }
                   } catch {
                     execMs = roundMs(performance.now() - execStart);
@@ -971,6 +974,12 @@ export class DesignSwarmOrchestrator {
               if (waveChildIds.length) {
                 await destroySandboxes(waveChildIds);
                 this.#db.updateRun(run.id, { vms_cleaned: cleanedSandboxIds.size });
+                this.#emit(run.id, "wave_released", {
+                  wave_index: waveIndex,
+                  released: waveChildIds.filter(id => cleanedSandboxIds.has(id)).length,
+                  count: waveChildIds.length,
+                  vms_cleaned: cleanedSandboxIds.size,
+                });
               }
             } finally {
               this.#vms.release(reserved);
@@ -1060,12 +1069,13 @@ function safeParseVerifyStdout(stdout: string): {
   const lastLine = trimmed.split(/\r?\n/).pop() ?? trimmed;
   try {
     const parsed = JSON.parse(lastLine) as Record<string, unknown>;
-    if (typeof parsed.bytes === "number" && typeof parsed.sha256 === "string") {
+    if (typeof parsed.bytes === "number" && typeof parsed.sha256 === "string" &&
+        typeof parsed.svg_count === "number" && typeof parsed.broken_img_count === "number") {
       return {
-        ok: Boolean(parsed.ok),
+        ok: parsed.ok === true,
         bytes: parsed.bytes,
-        svg_count: typeof parsed.svg_count === "number" ? parsed.svg_count : 1,
-        broken_img_count: typeof parsed.broken_img_count === "number" ? parsed.broken_img_count : 0,
+        svg_count: parsed.svg_count,
+        broken_img_count: parsed.broken_img_count,
         sha256: parsed.sha256,
       };
     }

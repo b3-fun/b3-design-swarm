@@ -599,3 +599,35 @@ test("the example gallery contains six portable HTML documents and never starts 
     db.close();
   }
 });
+
+test("designer evidence survives reload and reports unverifiable HTML and missing copy", async () => {
+  const { db, client, orchestrator } = makeTestHarness();
+  const phases = new Set<string>();
+  try {
+    const simulate = client.execCommand.bind(client);
+    let corrupt = true;
+    client.execCommand = async (...args) => {
+      const result = await simulate(...args);
+      if (corrupt) {
+        corrupt = false;
+        return { ...result, stdout: JSON.stringify({ ...JSON.parse(result.stdout), sha256: "wrong" }) };
+      }
+      return result;
+    };
+    const copy = client.chatCompletion.bind(client);
+    client.chatCompletion = async (...args) => ({ ...(await copy(...args)), content: "{}" });
+    const { run, completion } = orchestrator.launchRun({input:"A bookshop for students", count:16});
+    const unsubscribe = orchestrator.subscribe(run.id, event => phases.add(event.type));
+    await completion;
+    unsubscribe();
+    const saved = db.getRun(run.id)!;
+    assert.equal(saved.status, "completed");
+    assert.ok(saved.agents.every(agent => agent.spec?.headline_source === "template"));
+    assert.equal(saved.agents.filter(a => a.spec?.html_check === "matched").length, 15);
+    const missing = saved.agents.find(a => a.spec?.html_check === "unconfirmed");
+    assert.match(missing!.sha256!, /^[a-f0-9]{64}$/);
+    for (const phase of ["inference_started","fork_wave","agent_state","agent_done","wave_released","run_done"]) {
+      assert.ok(phases.has(phase), phase);
+    }
+  } finally { db.close(); }
+});

@@ -1293,3 +1293,32 @@ article .pair-head { padding:12px; background:var(--ov-panel); border-radius:8px
   .wall-section:has(.examples) .wall-header-right { gap:6px; }
   .wall-section:has(.examples) .wall-header-right button { padding-inline:8px; min-height:36px; }
 }
+
+#design-progress { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px; padding:12px 14px; }
+#design-progress[hidden],#progress-track[hidden] { display:none; }
+.progress-copy { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; }
+#progress-title { font-size:14px; }
+#progress-detail { font-size:13px; color:var(--app-stext); }
+#progress-track { grid-column:1/-1; display:flex; gap:2px; border-radius:4px; overflow:hidden; }
+#progress-track span { flex:1; background:var(--app-track); height:5px; border-radius:2px; }
+#progress-track [data-phase=designing] { background:var(--hp4-brand-300); }
+#progress-track [data-phase=verifying] { background:var(--hp4-brand-500); }
+#progress-track [data-phase=ready] { background:var(--hp4-live); }
+#progress-track [data-phase=failed] { background:var(--hp4-danger); }
+#design-progress[data-state=failed] #progress-title { color:var(--hp4-danger); }
+#designer-contribution { margin-top:14px; display:grid; gap:8px; }
+#designer-contribution .contribution-line { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; padding:10px 12px; border-radius:8px; background:var(--app-sbg); font-size:13px; }
+#designer-contribution .contribution-line strong { font-weight:600; }
+#designer-contribution [data-tone=warning] { color:var(--hp4-warm-text); }
+#designer-contribution [data-tone=success] { color:var(--hp4-live-text); }
+.design-card[data-phase=failed] .tile-skeleton::after { animation:none; display:none; }
+.design-card[data-phase=failed] .skel-bars { visibility:hidden; }
+.design-card .agent-link { min-width:32px; min-height:28px; }
+.design-grid:not(.examples) .tile-num { background:var(--app-sbg); padding-inline:5px; }
+.design-grid:not(.examples) .agent-link:is(:hover,:focus-visible) { background:var(--hp4-accent-soft); color:var(--hp4-accent-text); }
+@media (max-width:640px) {
+  #design-progress { gap:8px; padding:10px; }
+  .progress-copy { align-items:flex-start; flex-direction:column; }
+  #progress-detail { font-size:12px; }
+  #inspect-current { min-height:36px; padding-inline:8px; }
+}

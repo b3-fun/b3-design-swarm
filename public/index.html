@@ -128,6 +128,14 @@
           </div>
         </div>
 
+        <section id="design-progress" class="b3-card" aria-label="Design progress" hidden>
+          <div class="progress-copy">
+            <strong id="progress-title"></strong>
+            <span id="progress-detail" class="tabular-nums"></span>
+          </div>
+          <button type="button" id="inspect-current" class="b3-btn b3-btn-raised" data-size="sm">Inspect agent</button>
+          <div id="progress-track" role="progressbar" aria-label="Ready designs" aria-valuemin="0"></div>
+        </section>
         <div id="design-grid" class="design-grid" data-cols="6"></div>
       </section>
 
@@ -201,7 +209,7 @@
             <span id="burst-vm-pill" class="b3-pill" data-tone="quiet">37 MicroVMs</span>
           </div>
 
-          <div id="burst-nodes" class="burst-nodes" data-scale="36" aria-label="Live Firecracker designer agents"></div>
+          <div id="burst-nodes" class="burst-nodes" data-scale="36" aria-label="Designer status"></div>
 
           <div class="burst-footer">
             <div class="burst-kpis tabular-nums">
@@ -222,7 +230,7 @@
               <div id="infra-parent-ms" class="b3-footnote">Boot & seed latency</div>
             </div>
             <div>
-              <div class="b3-label">Pipelined COW Waves</div>
+              <div class="b3-label">Sandbox waves</div>
               <div id="infra-fork-ms" class="infra-val tabular-nums">—</div>
               <div id="infra-fork-phases" class="b3-footnote">Server-Timing phases</div>
             </div>
@@ -244,11 +252,11 @@
                 <tr>
                   <th>#</th>
                   <th>Art Direction</th>
-                  <th>Firecracker MicroVM ID</th>
+                  <th>Sandbox</th>
                   <th>Infer</th>
-                  <th>VM Verify</th>
+                  <th>HTML check</th>
                   <th>Artifact</th>
-                  <th>SHA-256 (Kernel)</th>
+                  <th>HTML SHA-256</th>
                   <th>Score</th>
                 </tr>
               </thead>
@@ -270,6 +278,7 @@
       <h2 id="designer-title" class="b3-heading">Designer</h2>
       <button class="b3-btn b3-btn-raised">Close</button>
     </form>
+    <div id="designer-contribution"></div>
     <dl id="designer-facts"></dl>
     <details id="designer-run"><summary>Run details</summary><dl id="designer-metrics"></dl></details>
     <button id="designer-preview" class="b3-btn b3-btn-brand">View design</button>
@@ -371,6 +380,7 @@
     </div>
   </div>
 
+  <script src="/b3iq-activity.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

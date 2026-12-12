@@ -55,6 +55,9 @@ export interface DesignPalette {
 }
 
 export interface DesignSpec {
+  // Optional for snapshots assembled before per-design evidence was recorded.
+  headline_source?: "response" | "template";
+  html_check?: "matched" | "unconfirmed";
   brand_name: string;
   theme_name: string;
   tagline: string;
@@ -260,6 +263,8 @@ export interface PresetItem {
 export type RunEventType =
   | "snapshot"
   | "scrape_done"
+  | "inference_started"
+  | "wave_released"
   | "parent_booted"
   | "fork_wave"
   | "fork_complete"

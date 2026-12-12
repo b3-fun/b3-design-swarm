@@ -112,7 +112,7 @@ export function parseAndSanitizeSpec(
 ): DesignSpec {
   const parsed = extractJsonObject(rawText);
   const fb = buildDefaultSpec(direction, ctx, mutationLabel);
-  if (!parsed) return fb;
+  if (!parsed) return { ...fb, headline_source: "template" };
 
   const brandName = fb.brand_name;
   const themeName = mutationLabel || cleanText(parsed.theme_name, fb.theme_name, 30);
@@ -204,6 +204,7 @@ export function parseAndSanitizeSpec(
   }
 
   return {
+    headline_source: typeof parsed.headline === "string" && parsed.headline.trim() ? "response" : "template",
     brand_name: brandName,
     theme_name: themeName,
     tagline,

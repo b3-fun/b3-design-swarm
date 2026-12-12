@@ -20,6 +20,8 @@ const STATIC_FILES: Record<string, { file: string; contentType: string; binary?:
   "/index.html": { file: "index.html", contentType: "text/html; charset=utf-8" },
   "/b3iq-ui.css": { file: "b3iq-ui.css", contentType: "text/css; charset=utf-8" },
   "/styles.css": { file: "styles.css", contentType: "text/css; charset=utf-8" },
+  "/b3iq-activity.js": { file: "b3iq-activity.js", contentType: "text/javascript; charset=utf-8" },
+
   "/app.js": { file: "app.js", contentType: "text/javascript; charset=utf-8" },
   "/favicon.svg": { file: "favicon.svg", contentType: "image/svg+xml" },
   "/manrope.woff2": { file: "manrope.woff2", contentType: "font/woff2", binary: true },
@@ -246,6 +248,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
 
       await new Promise<void>((resolve) => {
         let settled = false;
+        let heartbeat: ReturnType<typeof setInterval> | undefined;
         const finish = () => {
           if (settled) return;
           settled = true;
@@ -292,7 +295,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
           return;
         }
 
-        const heartbeat = setInterval(() => {
+        heartbeat = setInterval(() => {
           if (settled) return;
           void stream.writeSSE({ event: "ping", data: "{}" }).catch(() => finish());
         }, 12_000);

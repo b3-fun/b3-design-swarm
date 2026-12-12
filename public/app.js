@@ -256,10 +256,134 @@ function highlightActivePreset() {
   }
 }
 
+// Only fixed labels and bounded numeric facts go to the shared activity feed.
+const metric = n => Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
+function beginDesignActivity(fork, count) {
+  const feed = window.B3Activity?.start({
+    title: fork ? "Creating 16 variations" : `Designing ${count} pages`,
+    mode: state.meta?.demo_mode ? "demo" : "live",
+  });
+  feed?.log("Brief", fork ? "Requested variations of one design" : "Requested parallel design directions",
+    {detail: `${count} independent layouts`});
+  return feed;
+}
+
+let exampleRecorded = false;
+function noteExample(run) {
+  if (run?.mode !== "example" || exampleRecorded || !window.B3Activity) return;
+  exampleRecorded = true;
+  const feed = window.B3Activity.start({title:"Exploring example designs", mode:"sample"});
+  feed.log("Examples", "Opened a prebuilt gallery", {detail:"Six portable layouts · No live run"});
+  feed.end("Examples ready", {tone:"success"});
+}
+
+const progress = document.getElementById("design-progress");
+const track = document.getElementById("progress-track");
+const inspectCurrent = document.getElementById("inspect-current");
+inspectCurrent.onclick = () => inspectDesigner(Number(inspectCurrent.dataset.index));
+
+function designResults(run) {
+  let ready = 0, checked = 0, unconfirmed = 0, fallback = 0;
+  for (const a of run.agents) {
+    if (a.status !== "ready") continue;
+    ready++;
+    if (a.spec?.html_check === "matched") checked++;
+    if (a.spec?.html_check === "unconfirmed") unconfirmed++;
+    if (a.spec?.headline_source === "template") fallback++;
+  }
+  return {ready, checked, unconfirmed, fallback};
+}
+
+function paintProgress(run) {
+  progress.hidden = !run || run.mode === "example";
+  if (progress.hidden) return;
+  const { ready, checked, unconfirmed, fallback } = designResults(run);
+  const done = run.status === "completed", failed = run.status === "failed";
+  const checking = run.agents.filter(a => a.status === "verifying").length;
+  const drafting = run.agents.filter(a => a.status === "designing").length;
+  const first = run.agents.find(a => a.status === "verifying") ||
+    run.agents.find(a => a.status === "designing") || run.agents[0];
+  const targetIndex = done ? run.top_pick_indices?.[0] : first?.agent_index;
+  inspectCurrent.dataset.index = String(targetIndex ?? 0);
+  inspectCurrent.textContent = done ? "Inspect top pick" : "Inspect agent";
+  progress.dataset.state = run.status;
+  let title = "Preparing the brief";
+  let detail = "Waiting for the first workspace";
+  if (done) {
+    title = run.mode === "demo" ? "Simulation complete" : "Designs ready";
+    detail = [
+      checked + unconfirmed ? `${checked}/${ready} ${run.mode === "demo" ? "simulated checks" : "sandbox checks"} matched` : "",
+      unconfirmed ? `${unconfirmed} unconfirmed` : "",
+      fallback ? `${fallback} template ${fallback === 1 ? "headline" : "headlines"}` : "",
+      "Select a number to inspect its designer",
+    ].filter(Boolean).join(" · ");
+  } else if (failed) {
+    title = "Design run stopped";
+    detail = ready ? `${ready} pages still available` : "Try a smaller batch or a shorter brief";
+  } else if (ready === run.target_count) {
+    title = "Ranking the designs";
+    detail = "Finishing cleanup";
+  } else if (drafting || checking || ready) {
+    title = "Building designs";
+    detail = `${drafting} designing · ${checking} checking HTML · ${ready} ready`;
+  } else if (run.parent_sandbox_id) {
+    title = "Preparing designers";
+    detail = "Base workspace ready";
+  }
+  document.getElementById("progress-title").textContent = title;
+  document.getElementById("progress-detail").textContent = detail;
+  track.hidden = done;
+  if (done) return;
+  track.setAttribute("aria-valuemax", String(run.target_count));
+  track.setAttribute("aria-valuenow", String(ready));
+  if (track.childElementCount !== run.agents.length) {
+    track.replaceChildren(...run.agents.map(() => document.createElement("span")));
+  }
+  run.agents.forEach((a,i) => {
+    if (track.children[i].dataset.phase !== a.status) track.children[i].dataset.phase = a.status;
+  });
+}
+
+function renderContribution(run, agent) {
+  const panel = document.getElementById("designer-contribution");
+  panel.replaceChildren();
+  const line = (label, value, tone = "quiet") => {
+    const row = document.createElement("div");
+    row.className = "contribution-line";
+    const title = document.createElement("strong");
+    title.textContent = label;
+    const text = document.createElement("span");
+    text.textContent = value;
+    text.dataset.tone = tone;
+    row.append(title,text);
+    panel.append(row);
+  };
+  if (run.mode === "example") {
+    line("Source", "Prebuilt example");
+    return;
+  }
+  const { spec } = agent;
+  const demo = run.mode === "demo";
+  if (!spec) {
+    line("Progress", statusLabel(agent.status));
+    if (agent.status === "verifying") line("HTML", "Checking the compiled page");
+    return;
+  }
+  if (spec.headline_source) {
+    const fallback = spec.headline_source === "template";
+    line("Headline", fallback ? "Template fallback" : demo ? "Simulated response" : "Model response", fallback ? "warning" : "quiet");
+  }
+  if (spec.html_check) {
+    const matched = spec.html_check === "matched";
+    line(demo ? "Simulated check" : "Sandbox check", matched ? "HTML and SHA-256 match" : "Unconfirmed · Local metrics", matched ? "success" : "warning");
+  } else line("Sandbox check", "Not recorded");
+}
+
 // ── Main Render Orchestrator ──────────────────────────────────────────────────
 function renderFullView() {
   const run = getDisplayedRun();
   if (designer.open && designer.dataset.run !== run?.id) designer.close();
+  paintProgress(run);
   const hasForked = Boolean(state.forkedRun);
   const example = run?.mode === "example";
   els.designGrid.classList.toggle("examples", example);
@@ -391,16 +515,16 @@ function swatch(dir) {
 
 function renderBurstStrip(run) {
   const target = run.target_count;
-  const waveCount = run.fork_batches?.length || (target === 64 ? 8 : target === 36 ? 4 : 2);
+  const waveCount = target === 64 ? 8 : target === 36 ? 4 : 2;
   const waveSize = target === 36 ? 9 : 8;
 
   els.burstTitle.textContent =
-    run.kind === "fork16" ? "Winner → 16 COW Fork" : `1 → ${target} Fork Burst`;
+    run.kind === "fork16" ? "16 variations" : `${target} designers`;
   els.burstForkPill.textContent =
     run.fork_ms !== null
       ? `${waveCount}×${waveSize} Waves · ${Math.round(run.fork_ms)}ms avg`
       : `${waveCount}×${waveSize} COW Waves`;
-  els.burstVmPill.textContent = `${run.vms_spawned || target + 1} Firecracker VMs`;
+  els.burstVmPill.textContent = `${run.vms_spawned || 0} ${run.mode === "demo" ? "simulated VMs" : "VMs created"}`;
 
   els.burstNodes.dataset.scale = String(target >= 64 ? 64 : target >= 36 ? 36 : 16);
   els.burstNodes.innerHTML = "";
@@ -423,7 +547,7 @@ function renderBurstStrip(run) {
   const wallSec = run.total_ms ? (run.total_ms / 1000).toFixed(1) : "0.0";
   els.kpiClock.textContent = `${wallSec}s`;
   els.kpiCost.textContent = formatUsd(run.cost_usd);
-  els.kpiCleaned.textContent = `${run.vms_cleaned}/${run.vms_spawned || target + 1}`;
+  els.kpiCleaned.textContent = `${run.vms_cleaned}/${run.vms_spawned}`;
 
   if (run.top_pick_indices && run.top_pick_indices.length > 0 && run.status === "completed") {
     els.topPicksBar.hidden = false;
@@ -606,6 +730,7 @@ document.getElementById("download-comparison").addEventListener("click", () => {
 function selectDesign(index) {
   const run = getDisplayedRun();
   if (!choosing) {
+    noteExample(run);
     choices = [index];
     paintChoices();
     openPreviewModal(index);
@@ -614,6 +739,7 @@ function selectDesign(index) {
   choices = choices.includes(index) ? choices.filter(i => i !== index) : [...choices, index];
   paintChoices();
   if (choices.length < 2) return;
+  noteExample(run);
   document.getElementById("pair-brief").textContent = run.input;
   for (const idx of choices) {
     const item = run.agents.find(a => a.agent_index === idx);
@@ -681,6 +807,7 @@ function buildDesignCardElement(run, agt) {
   card.setAttribute("role", "group");
   card.setAttribute("aria-label", agt.mutation_label || agt.direction_name);
   card.dataset.agentIndex = String(agt.agent_index);
+  card.dataset.phase = agt.status;
   card.dataset.ready = agt.status === "ready" && agt.html ? "true" : "false";
   card.dataset.topPick = agt.is_top_pick ? "true" : "false";
 
@@ -701,7 +828,7 @@ function buildDesignCardElement(run, agt) {
         <div class="skel-dir">${escapeHtml(compactLabel)}</div>
         <div class="skel-bars"><div class="skel-bar w80"></div><div class="skel-bar w55"></div></div>
         <div class="skel-bottom">
-          <span class="skel-vm mono">${agt.sandbox_id ? agt.sandbox_id.slice(0, 11) + "…" : "Queued"}</span>
+          <span class="skel-vm mono">${agt.sandbox_id ? "Workspace" : "Waiting"}</span>
           <span>${escapeHtml(agt.direction_category)}</span>
         </div>
       </div>
@@ -762,6 +889,7 @@ function updateDesignCardElement(run, agt, animateReveal = false) {
   if (!card) return;
 
   if (designer.open && designer.dataset.index === String(agt.agent_index)) refreshDesigner();
+  card.dataset.phase = agt.status;
   const phaseEl = card.querySelector(".skel-phase");
   const vmEl = card.querySelector(".skel-vm");
   const timeEl = card.querySelector(".tile-time");
@@ -778,7 +906,7 @@ function updateDesignCardElement(run, agt, animateReveal = false) {
             : "quiet";
   }
   if (vmEl && agt.sandbox_id) {
-    vmEl.textContent = `${agt.sandbox_id.slice(0, 11)}…`;
+    vmEl.textContent = agt.status === "verifying" ? "HTML" : "Workspace";
   }
   if (timeEl) {
     timeEl.textContent = agt.total_ms ? `${(agt.total_ms / 1000).toFixed(1)}s` : statusLabel(agt.status);
@@ -820,13 +948,13 @@ function renderInfraProof(run) {
       ? "Offline Demo Mode"
       : `Live COW Fork · ${run.vms_spawned} VMs`;
   els.infraModePill.dataset.tone = run.mode === "live" ? "success" : "warning";
-  els.infraModelPill.textContent = `${run.model} · 0 keys`;
+  els.infraModelPill.textContent = run.model;
 
   els.infraParentId.textContent = run.parent_sandbox_id || "—";
   els.infraParentMs.textContent =
     run.boot_ms !== null
       ? `Boot ${Math.round(run.boot_ms)}ms · Seed ${Math.round(run.seed_ms || 0)}ms`
-      : "Warm snapshot parent";
+      : "Awaiting workspace";
 
   const batches = run.fork_batches || [];
   els.infraForkMs.textContent =
@@ -847,7 +975,7 @@ function renderInfraProof(run) {
     els.infraScrapeSub.textContent = "No external URL scrape needed";
   } else {
     els.infraScrapeVal.textContent = run.scrape?.error ? "Fallback Brief" : "—";
-    els.infraScrapeSub.textContent = run.scrape?.error || "POST /v1/vision/scrape";
+    els.infraScrapeSub.textContent = run.scrape?.error ? "Source unavailable" : "Waiting for source";
   }
 
   const totalTok = (run.prompt_tokens || 0) + (run.completion_tokens || 0);
@@ -867,11 +995,11 @@ function renderInfraProof(run) {
       const sha = agt.sha256 ? agt.sha256.slice(0, 12) : "—";
       const score = agt.score !== null ? agt.score.toFixed(1) : "—";
       return `<tr>
-        <td class="mono">${idx}</td>
+        <td><button type="button" class="agent-link" data-designer="${agt.agent_index}" aria-label="Inspect designer ${idx}">${idx} ↗</button></td>
         <td><strong>${escapeHtml(name)}</strong></td>
         <td class="mono">${escapeHtml(agt.sandbox_id || "—")}</td>
         <td class="mono tabular-nums">${agt.infer_ms ? Math.round(agt.infer_ms) + "ms" : "—"}</td>
-        <td class="mono tabular-nums">${agt.exec_ms ? Math.round(agt.exec_ms) + "ms" : "—"}</td>
+        <td class="mono tabular-nums">${agt.spec?.html_check === "unconfirmed" ? "Unconfirmed" : agt.exec_ms != null ? Math.round(agt.exec_ms) + "ms" : "—"}</td>
         <td class="mono tabular-nums">${kb}</td>
         <td class="mono">${sha}</td>
         <td class="mono tabular-nums">${agt.is_top_pick ? "★ " : ""}${score}</td>
@@ -886,7 +1014,8 @@ async function startNewRun(input, presetId = null, count = state.selectedScale) 
   if (!trimmed) return;
 
   stopActiveStream();
-  setBusyUi(true, state.meta?.demo_mode ? "Simulating…" : `Launching ${count + 1} VMs…`);
+  const activity = beginDesignActivity(false, count);
+  setBusyUi(true, state.meta?.demo_mode ? "Simulating…" : "Starting designers…");
 
   try {
     const res = await fetch("/api/runs", {
@@ -905,10 +1034,11 @@ async function startNewRun(input, presetId = null, count = state.selectedScale) 
     state.activeView = "original";
     state.runStartedPerf = performance.now();
     renderFullView();
-    attachRunStream(run.id, "original");
+    attachRunStream(run.id, "original", activity);
   } catch (err) {
     setBusyUi(false);
-    setLiveStatus("error", err instanceof Error ? err.message : "Failed to launch");
+    activity?.end("Could not start designers", {tone:"error"});
+    setLiveStatus("error", "Could not start. Check the brief and retry.");
   }
 }
 
@@ -916,7 +1046,8 @@ async function launchForkFromTile(parentRunId, agentIndex) {
   if (els.btnLaunch.disabled || !state.originalRun) return;
   closePreviewModal();
   stopActiveStream();
-  setBusyUi(true, "Forking ×16 VMs…");
+  const activity = beginDesignActivity(true, 16);
+  setBusyUi(true, "Creating variations…");
 
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(parentRunId)}/fork-winner`, {
@@ -933,14 +1064,15 @@ async function launchForkFromTile(parentRunId, agentIndex) {
     state.activeView = "forked";
     state.runStartedPerf = performance.now();
     renderFullView();
-    attachRunStream(run.id, "forked");
+    attachRunStream(run.id, "forked", activity);
   } catch (err) {
     setBusyUi(false);
-    setLiveStatus("error", err instanceof Error ? err.message : "Failed to fork winner");
+    activity?.end("Could not start variations", {tone:"error"});
+    setLiveStatus("error", "Could not start variations. Try again.");
   }
 }
 
-function attachRunStream(runId, slot) {
+function attachRunStream(runId, slot, activity) {
   stopActiveStream();
 
   state.timerHandle = setInterval(() => {
@@ -968,12 +1100,87 @@ function attachRunStream(runId, slot) {
     else state.originalRun = r;
   };
 
-  es.addEventListener("snapshot", (ev) => {
-    const data = JSON.parse(ev.data);
-    if (data.payload?.run) {
-      setSlotRun(data.payload.run);
-      renderFullView();
+  const seen = new Set();
+  function once(key, section, label, detail, tone = "info") {
+    if (seen.has(key) || state.sse !== es) return;
+    seen.add(key);
+    activity?.log(section, label, {detail,tone});
+  }
+  function complete(run) {
+    if (state.sse !== es || !run) return;
+    setSlotRun(run);
+    const {ready, checked, unconfirmed, fallback} = designResults(run);
+    const demo = run.mode === "demo";
+    const incomplete = run.vms_cleaned < run.vms_spawned;
+    if (ready) {
+      if (!seen.has("wave1") && run.fork_batches?.length) once("waves", "Sandboxes",
+        `${run.fork_batches.length} fork waves recorded`, "Restored from the finished run");
+      if (run.agents.some(a => a.spec?.headline_source === "response")) once("infer", "Inference",
+        "Received design copy", "Compiled headlines, supporting copy and calls to action");
+      if (checked || unconfirmed) once("checked", "Validation", `${checked}/${ready} HTML checks matched`,
+        unconfirmed ? `${unconfirmed} unconfirmed · Local compiler metrics retained` : "Compared file size, SVG count and SHA-256",
+        unconfirmed ? "warning" : "success");
+      if (fallback) once("fallback","Inference", "Used template headlines", `${fallback} responses needed a fallback`, "warning");
+      if (!demo && run.completion_tokens > 0) once("tokens", "Inference","Model usage recorded",
+        `${metric(run.prompt_tokens).toLocaleString()} input · ${metric(run.completion_tokens).toLocaleString()} output tokens`);
     }
+    if (run.vms_spawned) once("clean", "Cleanup", `${metric(run.vms_cleaned)}/${metric(run.vms_spawned)} workspaces released`,
+      incomplete ? "Some releases were not confirmed" : "Run cleanup complete", incomplete ? "warning" : "success");
+    const elapsed = run.total_ms != null ? ` in ${(metric(run.total_ms)/1000).toFixed(1)}s` : "";
+    activity?.end(`${ready} ${demo ? "simulated " : ""}designs ready${elapsed}`,
+      {tone:unconfirmed || fallback || incomplete ? "warning" : "success"});
+    stopActiveStream();
+    setBusyUi(false);
+    setLiveStatus("live", `${demo ? "Simulated" : "Done"}${elapsed}`);
+    renderFullView();
+    void refreshHistoryList();
+  }
+  function fail(disconnected = false) {
+    if (state.sse !== es) return;
+    const run = getSlotRun();
+    if (!disconnected) {
+      run.status = "failed";
+      for (const agent of run.agents) if (agent.status !== "ready") agent.status = "failed";
+    }
+    const label = disconnected ? "Updates disconnected" : "Run stopped";
+    activity?.end(label, {tone:disconnected ? "warning" : "error"});
+    stopActiveStream();
+    setBusyUi(false);
+    setLiveStatus("error", disconnected ? "Check Runs for the result" : label);
+    renderFullView();
+    if (disconnected && getDisplayedRun()?.id === run.id) {
+      document.getElementById("progress-title").textContent = "Last known progress";
+      document.getElementById("progress-detail").textContent = "Open Runs to check for updates.";
+    }
+    void refreshHistoryList();
+  }
+  es.addEventListener("snapshot", (ev) => {
+    if (state.sse !== es) return;
+    const run = JSON.parse(ev.data).payload?.run;
+    if (!run) return;
+    clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = null;
+    setSlotRun(run);
+    if (run.status === "completed") return complete(run);
+    if (run.status === "failed") return fail();
+    once("snapshot", "Designers", `${metric(run.target_count)} directions assigned`,
+      run.kind === "fork16" ? "Reusing the selected design" : run.input_kind === "url" ? "Reading site context" : "Using the supplied brief");
+    if (run.parent_sandbox_id) {
+      once("parent","Sandbox","Base workspace ready","Shared HTML checker prepared");
+      once("infer", "Inference", `${metric(run.target_count)} copy requests queued`, "Headlines, actions and supporting copy");
+    }
+    if (run.completed_count) setLiveStatus("live", `${run.completed_count}/${run.target_count} designs ready`);
+    renderFullView();
+  });
+  es.addEventListener("inference_started", (ev) => {
+    const { count } = JSON.parse(ev.data).payload;
+    once("infer","Inference", `${metric(count)} copy requests queued`, "Headlines, actions and supporting copy");
+  });
+  es.addEventListener("wave_released", (ev) => {
+    const { vms_cleaned } = JSON.parse(ev.data).payload;
+    const run = getSlotRun();
+    run.vms_cleaned = vms_cleaned;
+    if (getDisplayedRun()?.id === run.id) els.kpiCleaned.textContent = `${vms_cleaned}/${run.vms_spawned}`;
   });
 
   es.addEventListener("scrape_done", (ev) => {
@@ -982,6 +1189,9 @@ function attachRunStream(runId, slot) {
     if (!run) return;
     run.scrape = data.payload.scrape;
     run.scrape_ms = data.payload.scrape_ms;
+    const ok = run.scrape?.status_code >= 200 && run.scrape.status_code < 400 && !run.scrape.error;
+    once("site","Vision", ok ? "Site context received" : "Site unavailable",
+      ok ? `${metric(run.scrape_ms)} ms` : "Continuing with the brief", ok ? "success" : "warning");
     if (getDisplayedRun()?.id === run.id) renderFullView();
   });
 
@@ -994,8 +1204,12 @@ function attachRunStream(runId, slot) {
     run.boot_ms = data.payload.boot_ms;
     run.seed_ms = data.payload.seed_ms;
     run.vms_spawned = 1;
-    setLiveStatus("warning", `Parent VM booted · forking ${run.target_count} VMs…`);
-    if (getDisplayedRun()?.id === run.id) renderBurstStrip(run);
+    once("parent","Sandbox","Base workspace ready",`${metric(run.boot_ms)} ms to boot · ${metric(run.seed_ms)} ms to seed`);
+    setLiveStatus("warning", "Preparing designers…");
+    if (getDisplayedRun()?.id === run.id) {
+      renderBurstStrip(run);
+      paintProgress(run);
+    }
   });
 
   es.addEventListener("fork_wave", (ev) => {
@@ -1010,6 +1224,8 @@ function attachRunStream(runId, slot) {
       run.fork_batches[data.payload.wave_index] = data.payload.batch;
     }
     const map = data.payload.sandbox_map || [];
+    const wave = metric(data.payload.wave_index) + 1;
+    once("wave"+wave,"Sandboxes",`Forked ${map.length} workspaces`,`Wave ${wave} of ${metric(data.payload.total_waves)}`);
     for (const item of map) {
       const agt = run.agents.find((a) => a.agent_index === item.agent_index);
       if (agt) {
@@ -1022,7 +1238,8 @@ function attachRunStream(runId, slot) {
       `Wave ${data.payload.wave_index + 1}/${data.payload.total_waves} · ${run.vms_spawned} VMs spawned`,
     );
     if (getDisplayedRun()?.id === run.id) {
-      els.burstVmPill.textContent = `${run.vms_spawned} Firecracker VMs`;
+      paintProgress(run);
+      els.burstVmPill.textContent = `${run.vms_spawned} ${run.mode === "demo" ? "simulated VMs" : "VMs created"}`;
       for (const item of map) {
         const node = els.burstNodes.querySelector(`[data-index="${item.agent_index}"]`);
         if (node && node.dataset.state !== "ready") node.dataset.state = "designing";
@@ -1039,11 +1256,18 @@ function attachRunStream(runId, slot) {
     const agt = run.agents.find((a) => a.agent_index === data.payload.agent_index);
     if (!agt) return;
     agt.status = data.payload.status;
+    if (agt.status === "verifying") {
+      agt.infer_ms = data.payload.infer_ms;
+      if (Number.isFinite(agt.infer_ms)) once("infer","Inference","Finished the first copy request",
+        `${metric(agt.infer_ms)} ms · Fallbacks are listed in the designer details`);
+      once("verify", "Validation", "Checking compiled HTML", "Checking structure, graphics and the file digest");
+    }
     if (data.payload.sandbox_id) agt.sandbox_id = data.payload.sandbox_id;
     if (getDisplayedRun()?.id === run.id) {
       const node = els.burstNodes.querySelector(`[data-index="${agt.agent_index}"]`);
       if (node && node.dataset.state !== "ready") node.dataset.state = agt.status;
       updateDesignCardElement(run, agt, false);
+      paintProgress(run);
     }
   });
 
@@ -1055,6 +1279,10 @@ function attachRunStream(runId, slot) {
     const idx = run.agents.findIndex((a) => a.agent_index === updated.agent_index);
     if (idx !== -1) run.agents[idx] = updated;
     run.completed_count = data.payload.completed_count;
+    if (run.completed_count === 1 || run.completed_count === run.target_count / 2) {
+      once("ready"+run.completed_count, "Designers", `${metric(run.completed_count)} of ${metric(run.target_count)} ready`,
+        "Open a finished page while the others build");
+    }
     setLiveStatus("live", `${run.completed_count}/${run.target_count} designs ready`);
     if (getDisplayedRun()?.id === run.id) {
       const node = els.burstNodes.querySelector(`[data-index="${updated.agent_index}"]`);
@@ -1064,43 +1292,29 @@ function attachRunStream(runId, slot) {
         els.tabForked.textContent = `16 Forked Variations (${run.completed_count}/16)`;
       }
       updateDesignCardElement(run, updated, true);
+      paintProgress(run);
       renderSpeedRace(run, performance.now() - state.runStartedPerf);
     }
   });
 
   es.addEventListener("run_done", (ev) => {
-    const data = JSON.parse(ev.data);
-    if (data.payload?.run) {
-      setSlotRun(data.payload.run);
-    }
-    stopActiveStream();
-    setBusyUi(false);
-    const finalRun = getSlotRun();
-    if (finalRun) {
-      const sec = finalRun.total_ms ? (finalRun.total_ms / 1000).toFixed(1) : "0.0";
-      setLiveStatus("live", `Done in ${sec}s`);
-    }
-    renderFullView();
-    void refreshHistoryList();
+    const run = JSON.parse(ev.data).payload?.run;
+    if (run?.status === "failed") return fail();
+    complete(run || getSlotRun());
   });
-
-  es.addEventListener("run_error", (ev) => {
-    const data = JSON.parse(ev.data);
-    stopActiveStream();
-    setBusyUi(false);
-    setLiveStatus("error", data.payload?.error || "Run failed");
-    void refreshHistoryList();
-  });
-
+  es.addEventListener("run_error", () => fail());
   es.onerror = () => {
-    const run = getSlotRun();
-    if (run && (run.status === "completed" || run.status === "failed")) {
-      stopActiveStream();
-    }
+    if (state.sse !== es) return;
+    once("retry","Connection","Reconnecting", "The run may still be working", "warning");
+    setLiveStatus("warning", "Reconnecting…");
+    if (es.readyState === EventSource.CLOSED) return fail(true);
+    state.reconnectTimer ??= setTimeout(() => fail(true), 15000);
   };
 }
 
 function stopActiveStream() {
+  clearTimeout(state.reconnectTimer);
+  state.reconnectTimer = null;
   if (state.sse) {
     state.sse.close();
     state.sse = null;
@@ -1135,15 +1349,17 @@ function inspectDesigner(index) {
   const agent = run?.agents.find(a => a.agent_index === index);
   if (!agent) return;
   const { direction, recipe } = agentDirection(agent);
+  noteExample(run);
+  renderContribution(run, agent);
   const spec = agent.spec;
   const demo = run.mode === "demo";
   const ms = n => n == null ? "" : `${Math.round(n)} ms`;
   const rows = [
     ["Request", run.input], ["Direction", direction?.brief], ["Variation", recipe?.instruction],
     ["Status", run.mode === "example" ? "Example · No run" : [demo ? "Simulation" : run.model, statusLabel(agent.status), ms(agent.total_ms)].filter(Boolean).join(" · ")],
-    ["Issue", agent.error_message], ["Headline", spec?.headline], ["Supporting copy", spec?.subheadline],
+    ["Headline", spec?.headline], ["Supporting copy", spec?.subheadline],
     ["Actions", spec && [spec.cta_primary, spec.cta_secondary].join(" · ")],
-    ["Inference", ms(agent.infer_ms)], ["Verification", ms(agent.exec_ms)],
+    ["Inference", ms(agent.infer_ms)], ["Check time", ms(agent.exec_ms)],
     ["Tokens", !demo && agent.prompt_tokens ? `${agent.prompt_tokens} in · ${agent.completion_tokens} out` : ""],
     ["Page", agent.byte_size ? `${(agent.byte_size/1024).toFixed(1)} KB · ${agent.svg_count} SVG · ${agent.broken_img_count} broken images` : ""],
     ["Sandbox", agent.sandbox_id], ["SHA-256", agent.sha256],
@@ -1161,7 +1377,7 @@ function inspectDesigner(index) {
     const detail = document.createElement("dd");
     term.textContent = key;
     detail.textContent = value;
-    const target = ["Inference", "Verification", "Tokens", "Page", "Sandbox", "SHA-256"].includes(key) ? metrics : designerFacts;
+    const target = ["Inference", "Check time", "Tokens", "Page", "Sandbox", "SHA-256"].includes(key) ? metrics : designerFacts;
     target.append(term, detail);
   }
   document.getElementById("designer-run").hidden = !metrics.childElementCount;
@@ -1336,15 +1552,25 @@ async function loadPersistedRun(runId) {
       state.forkedRun = null;
       state.activeView = "original";
     }
+    if (run.status === "failed") {
+      for (const agent of run.agents) if (agent.status !== "ready") agent.status = "failed";
+    }
     const original = state.originalRun || run;
     els.promptInput.value = original.input;
     highlightActivePreset();
     if ([16, 36, 64].includes(original.target_count)) setSelectedScale(original.target_count);
     const sec = run.total_ms ? `${(run.total_ms / 1000).toFixed(1)}s` : run.status;
-    setLiveStatus("live", `Saved · ${sec}`);
+    setLiveStatus(run.status === "failed" ? "error" : "live", `Saved · ${sec}`);
     renderFullView();
+    if (run.status !== "completed" && run.status !== "failed") {
+      const activity = window.B3Activity?.start({title:"Following a saved run", mode:run.mode === "demo" ? "demo" : "live"});
+      setBusyUi(true, "Following run…");
+      state.runStartedPerf = performance.now();
+      attachRunStream(run.id, state.activeView, activity);
+    }
   } catch {
-    // ignore
+    setBusyUi(false);
+    setLiveStatus("error", "Could not load the saved run.");
   }
 }
 
@@ -1386,6 +1612,10 @@ function escapeHtml(str) {
 
 // ── Event Wiring & Bootstrap ──────────────────────────────────────────────────
 function bindEvents() {
+  els.infraTableBody.addEventListener("click", event => {
+    const item = event.target.closest("[data-designer]");
+    if (item) inspectDesigner(Number(item.dataset.designer));
+  });
   for (const btn of els.scaleSelector.querySelectorAll("button")) {
     btn.addEventListener("click", () => {
       const next = Number(btn.dataset.scale);
