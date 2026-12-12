@@ -533,7 +533,7 @@
 }
 
 .design-card.selected { box-shadow:0 0 0 2px var(--hp4-accent),var(--hp4-elevation-sm); }
-.choosing .design-card { cursor:cell; }
+.choosing .design-card { cursor:pointer; }
 .choosing .tile-hover-bar, .running .tile-hover-chip-fork { display:none; }
 .design-card.is-just-ready {
   animation: tileReveal 320ms var(--hp4-ease) both;
@@ -1242,7 +1242,7 @@ article .pair-head { padding:12px; background:var(--ov-panel); border-radius:8px
 @media (max-width:360px) { #modal-index-badge,#btn-fork-winner svg { display:none; } }
 
 /* Expand the brief on small screens and keep the handoff tied to its input. */
-#prompt-input { display:block; field-sizing:content; resize:none; min-height:36px; height:auto; max-height:130px; padding-block:8px; line-height:20px; }
+#prompt-input { display:block; padding-inline:36px 14px; field-sizing:content; resize:none; min-height:36px; height:auto; max-height:130px; padding-block:8px; line-height:20px; }
 #pair-brief { margin:8px 0 0; color:var(--app-stext); line-height:1.4; font-size:14px; overflow-wrap:anywhere; }
 #download-comparison svg { width:14px; height:14px; }
 @media (max-width:780px) {
@@ -1322,3 +1322,9 @@ article .pair-head { padding:12px; background:var(--ov-panel); border-radius:8px
   #progress-detail { font-size:12px; }
   #inspect-current { min-height:36px; padding-inline:8px; }
 }
+
+.history-item:active,.pick-jump-btn:hover,.agent-link:active { background:var(--hp4-accent-soft); }
+.design-card:active { box-shadow:0 0 0 2px var(--hp4-accent); }
+#designer-run summary:hover { color:var(--app-ptext); }
+
+.history-item[aria-current="true"] { background:var(--app-selected); box-shadow:inset 2px 0 var(--hp4-accent) }

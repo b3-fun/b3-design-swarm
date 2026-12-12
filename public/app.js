@@ -1,3 +1,5 @@
+B3UI.mount();
+
 // Design Swarm Studio v2 — 36-Site 6×6 Cinema Wall, 64-Site 8×8 Mega Wall & 16-Way Fork Winner
 // Streams 16 / 36 / 64 live Firecracker microVM designers onto a scaled <iframe> mosaic.
 
@@ -682,7 +684,7 @@ function comparisonDocument(run, agents) {
       <div class="frame"><iframe title="${label}" sandbox="" referrerpolicy="no-referrer" srcdoc="${source}"></iframe></div>
       <details><summary>Direction &amp; HTML</summary>
         <p>${escapeHtml(description)}</p>
-        <textarea aria-label="HTML for ${label}" readonly spellcheck="false" rows="7">${source}</textarea>
+        <pre aria-label="HTML for ${label}" tabindex="0"><code>${source}</code></pre>
       </details>
     </article>`;
   });
@@ -696,25 +698,30 @@ function comparisonDocument(run, agents) {
 <style>
 *{box-sizing:border-box} body{margin:0 auto;max-width:1760px;padding:clamp(14px,3vw,40px);font:14px/1.5 system-ui,sans-serif;color:#242429;background:#f5f5f6;overflow-wrap:anywhere}
 header{font-weight:600;color:#52525b} h1{margin:6px 0 18px;font-size:clamp(20px,2.2vw,32px);letter-spacing:-.035em;line-height:1.25}
-input{accent-color:#0c3eff;vertical-align:middle;margin:0 6px 2px 0}
-label,summary{cursor:pointer;font-weight:500}
-textarea{width:100%;resize:vertical;display:block;background:#f5f5f6;border:1px solid #dddde1;border-radius:8px;padding:10px;font:13px/1.5 monospace;color:#242429}
+summary{cursor:pointer;font-weight:500;width:fit-content}
+summary:hover{color:#0c3eff}
+#expand{padding:0}
+#expand summary{list-style:none;border:1px solid #dddde1;border-radius:8px;padding:7px 12px;background:white}
+#expand summary::-webkit-details-marker{display:none}
+#expand summary:active{background:#ececf1}
+#expand[open] .wide,#expand:not([open]) .compact{display:none}
+pre{margin-bottom:0;max-height:200px;overflow:auto;resize:vertical;white-space:pre-wrap;user-select:all;cursor:text;background:#f5f5f6;border:1px solid #dddde1;border-radius:8px;padding:10px;font:13px/1.5 monospace;color:#242429}
 main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:12px}
 article{background:#fff;border-radius:14px;border:1px solid #dddde1;padding:4px;align-self:start}
 h2{font-size:16px;letter-spacing:-.02em;margin:10px 12px 14px} details{padding:10px 12px;color:#52525b}
 .frame{height:72vh;overflow:hidden;border-radius:10px;container-type:inline-size} iframe{border:0;width:100%;height:100%;display:block}
 @media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
 @supports(transform:scale(calc(100cqi / 1200px))){
-  input:not(:checked)~main .frame{height:auto;aspect-ratio:1.6;position:relative}
-  input:not(:checked)~main iframe{position:absolute;width:1200px;height:750px;transform-origin:top left;transform:scale(calc(100cqi / 1200px))}
+  #expand:not([open])~main .frame{height:auto;aspect-ratio:1.6;position:relative}
+  #expand:not([open])~main iframe{position:absolute;width:1200px;height:750px;transform-origin:top left;transform:scale(calc(100cqi / 1200px))}
 }
-input:checked~main{grid-template-columns:minmax(0,1fr)}
+#expand[open]~main{grid-template-columns:minmax(0,1fr)}
 </style>
 </head>
 <body>
 <header>B3IQ · Design Swarm${run.mode === "demo" ? " · Demo" : ""}</header>
 <h1>${escapeHtml(run.input)}</h1>
-<input id="expand" type="checkbox"><label for="expand">Full-width previews</label>
+<details id="expand"><summary><span class="wide">Full-width previews</span><span class="compact">Compact previews</span></summary></details>
 <main>${sections.join("")}</main>
 </body></html>`;
 }
@@ -1517,7 +1524,9 @@ function renderHistoryModalList() {
   for (const item of state.runsHistory) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "history-item";
+    const current = item.id === getDisplayedRun()?.id;
+    btn.className = B3UI.cn("history-item", current && "active");
+    if (current) btn.setAttribute("aria-current", "true");
     const sec = item.total_ms ? `${(item.total_ms / 1000).toFixed(1)}s` : item.status;
     const kindLabel =
       item.kind === "fork16"
