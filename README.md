@@ -1,8 +1,8 @@
 # Design Swarm (`b3-design-swarm`)
 
-**16 live AI designers redesign any website or startup pitch in ~3 seconds** on [B3IQ](https://b3iq.org) — live at **[design-swarm.b3iq.app](https://design-swarm.b3iq.app)**.
+**36 to 64 live AI designers redesign any website or startup pitch in ~5–8 seconds** on [B3IQ](https://b3iq.org) — live at **[design-swarm.b3iq.app](https://design-swarm.b3iq.app)**.
 
-One request scrapes the target site with B3IQ Managed Vision (`POST /v1/vision/scrape`), boots a single warm Firecracker parent microVM (`egress: deny`), forks it via two parallel copy-on-write calls (`fork(count=8) × 2` = **17 real isolated microVMs**), runs **16 simultaneous co-located inferences** (`b3os/default`, zero external API keys), compiles and SHA-256 verifies all 16 standalone HTML/SVG websites inside their microVMs, streams every live interactive `<iframe>` onto a 4×4 wall over SSE, and destroys all 17 VMs in milliseconds. Click any tile to preview desktop/mobile layouts or trigger **Fork This Winner → 8 Variations** (`1 parent + fork(count=8)` = 9 live VMs in ~2.6s).
+One click scrapes the target site via B3IQ Managed Vision (`POST /v1/vision/scrape`), boots a single warm Firecracker parent microVM (`egress: deny`), pipelines copy-on-write fork waves (`4×9` waves = **37 real isolated microVMs** for the default **6×6 Cinema Wall**, or `8×8` waves = **65 real microVMs** for **64 Mega**, keeping ≤19 concurrent VMs active at once), runs all **36 or 64 inferences** through a 16-wide concurrency pool on co-located `b3os/default` (zero external API keys), kernel-verifies every standalone HTML/SVG artifact inside its Firecracker VM, streams every live interactive `<iframe>` onto the wall over SSE, and tears down 100% of VMs automatically. Click any tile to inspect desktop/mobile layouts or trigger **Fork This Winner → 16 Variations** (`17` real Firecracker VMs in ~2–3.5s, expanding the session to **52–80 custom websites**).
 
 <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-design-swarm">
   <picture>
@@ -14,37 +14,35 @@ One request scrapes the target site with B3IQ Managed Vision (`POST /v1/vision/s
 
 <br/>
 
-![Design Swarm on B3IQ — 16 live AI designers redesigning stripe.com in 2.6 seconds across 17 Firecracker microVMs](./assets/preview.png)
+![Design Swarm on B3IQ — 6×6 Cinema Wall of 36 live AI designers redesigning stripe.com in 5.6 seconds across 37 Firecracker microVMs](./assets/preview.png)
 
-### Live Demo — 16 Designers + Desktop/Mobile Inspect + Fork Winner ×8
+### Live Demo — 36-Site Cinema Wall + Desktop/Mobile Inspect + Fork Winner ×16
 
-![Design Swarm live run — streaming 16 live websites, inspecting mobile preview, and COW-forking a winning tile into 8 variations](./assets/demo.gif)
+![Design Swarm live run — streaming 36 live websites, inspecting interactive preview, and COW-forking a winning tile into 16 variations](./assets/demo.gif)
 
 ---
 
 ## B3IQ vs. Legacy Cloud
 
-Measured live on [`https://design-swarm.b3iq.app`](https://design-swarm.b3iq.app) (`stripe.com` 16-designer swarm, 17 Firecracker microVMs, `b3os/default` co-located FP8 inference, `POST /v1/vision/scrape`):
+Measured live on [`https://design-swarm.b3iq.app`](https://design-swarm.b3iq.app) with real pipelined Firecracker COW microVMs, `b3os/default` co-located FP8 inference (`json_object`), and `POST /v1/vision/scrape`:
 
-| Metric | B3IQ Unified (`1 b3iq.yaml`) | Legacy Cloud (AWS/Railway + E2B + OpenAI + Firecrawl) | Advantage |
+| Scale & Workload | B3IQ Unified (`1 b3iq.yaml`) | Legacy Cloud (AWS/Railway + E2B + OpenAI + Firecrawl) | Advantage |
 | :--- | :--- | :--- | :--- |
-| **16-designer wall clock** | **2.6 – 3.2 s** (live measured) | ~95 s est (sequential cold containers + cross-WAN hops) | **30×+ faster** |
-| **Cost per 16-site run** | **$0.0035** (`13.1k` tokens + 17 VMs + scrape) | ~$0.45 est | **~125× cheaper** |
-| **MicroVM provisioning** | **516 ms** (`2×8` RAM COW fork from warm parent) | Cold container spins per worker | Sub-second burst |
-| **Fork Winner → 8 Variations** | **2.6 – 2.8 s** (`157 ms` 1×8 COW fork, `$0.0020`) | ~52 s est (`$0.24`) | **~20× faster** |
-| **Vendors & API keys** | **1 platform · 0 external keys** | 4 vendors · 4 keys | Zero key wiring |
-| **VM isolation & cleanup** | `egress: deny` · **17/17 destroyed in ~7 ms** | Separate egress/cleanup plumbing | Zero leaked VMs |
+| **36-Site Cinema Wall (`stripe.com`)** | **4.6 – 5.6 s** · **$0.0050** · `37/37` VMs cleaned | ~3.5 min est · ~$0.95 · 4 vendors | **~38× faster · ~190× cheaper** |
+| **36-Site Pitch (`Electric air taxi`)** | **4.8 s** · **$0.0043** · `37/37` VMs cleaned | ~3.5 min est · ~$0.95 · 4 vendors | **~44× faster · ~218× cheaper** |
+| **64-Site Mega Wall (`linear.app`)** | **7.9 s** · **$0.0078** · `65/65` VMs cleaned | ~6.3 min est · ~$1.65 · 4 vendors | **~48× faster · ~212× cheaper** |
+| **Fork Winner → 16 Variations** | **1.8 – 3.5 s** · **$0.0022** · `17/17` VMs cleaned | ~95 s est · ~$0.45 · 4 vendors | **~30× faster · ~200× cheaper** |
+| **Vendors, Keys & Isolation** | **1 platform · 0 external keys · `egress: deny`** | 4 vendors · 4 keys · custom egress wiring | Zero key wiring · 0 leaked VMs |
 
 ---
 
-## What happens on every run
+## How the pipelined swarm works
 
-1. **Parallel Scrape + Warm Parent Boot:** For URLs (`stripe.com`, `airbnb.com`, `linear.app`, or any domain), `POST /v1/vision/scrape` runs concurrently with booting one `forkable: true` Firecracker microVM (`512 MiB`, `egress: deny`) seeded with `/workspace/verify_site.py`.
-2. **1 → 16 Copy-on-Write Fork Burst:** Two parallel `POST /v1/sandboxes/{id}/fork` calls (`count: 8` each) materialize 16 isolated Firecracker child microVMs (`17` total live VMs).
-3. **16 Simultaneous Art Directions:** All 16 agents run in parallel (`infer.concurrent=16`) on `b3os/default` across 16 distinct art directions — *Swiss Editorial, Apple Dark Keynote, Warm Luxury Serif, Bento Product Grid, Bold Neo-Brutalist, Cobalt Fintech, Minimalist Studio, Magazine Cover, Glassmorphic Launch, Botanical Organic, Hardware Industrial, Monochrome Gallery, Kinetic Gradient, Clean Healthcare Trust, Editorial Newspaper,* and *Kinetic Split-Hero*.
-4. **Kernel Verification & Live Streaming:** Each agent compiles a self-contained HTML/CSS/SVG webpage (zero external assets, zero broken `<img>` tags, responsive down to 390px mobile), writes `/workspace/site.html` into its isolated microVM, runs kernel-side SHA-256 & SVG verification, and streams live over SSE onto the 4×4 wall.
-5. **Fork Winner → 8 Variations:** Click any tile to inspect Desktop/Mobile layouts, copy or download the standalone HTML, or COW-fork the winning spec into 8 mutated sibling directions across 9 live Firecracker microVMs in ~2.6s.
-6. **Zero-Leak Teardown:** Every spawned VM (parent + children) is destroyed inside `finally` (`17/17` and `9/9`), and every run is persisted in SQLite for instant replay.
+1. **Scale Selector (`16` | `36 Wall` default | `64 Mega`):** Choose between 16 (4×4), **36 (6×6 Cinema Wall)**, or **64 (8×8 Mega Wall)** unique art directions spanning 20 distinct layouts, 20 parametric inline SVG hero motifs, and 64 curated palettes & typography systems (zero external assets, zero broken `<img>` tags, responsive down to 390px mobile).
+2. **Overlapped Scrape + Warm Parent + 16-Wide Inference Pool:** For URLs, `POST /v1/vision/scrape` runs concurrently with booting 1 warm `forkable: true` Firecracker parent VM (`512 MiB`, `egress: deny`) seeded with `/workspace/verify_site.py`. All 36 or 64 inferences immediately stream through a 16-wide concurrency pool matching org `infer.concurrent=16`.
+3. **Pipelined Copy-on-Write Waves (≤19 Active VMs):** Child microVMs fork in pipelined waves (`4×9` for 36 sites, `8×8` for 64 sites, max 2 concurrent waves alive at once). Each VM writes `/workspace/site.html`, executes kernel-side SHA-256 and SVG verification, streams `agent_done` over SSE, and destroys its wave VMs in `finally` before releasing the slot.
+4. **Cinema Wall & 4-Col Detail Toggle:** View all 36 or 64 live working websites simultaneously in **Cinema Wall** mode, switch to **4-Col Detail** for larger cards, or click any tile for the full-screen interactive Desktop/Mobile modal, HTML copy/download, and **Fork This Winner → 16 Variations**.
+5. **Expandable Infrastructure Proof:** Engineers can expand the bottom drawer to inspect real Firecracker `sbx_...` IDs, per-wave COW `Server-Timing` phases, kernel SHA-256 digests, and exact token/USD metering.
 
 ---
 
@@ -66,10 +64,10 @@ DEMO_MODE=1 npm start   # http://localhost:8000
 ## API & Evals
 
 - `GET /healthz` — readiness probe, SQLite status, active VM count (`0` at rest).
-- `GET /api/meta` — 4 presets, 16 art directions, and 8 mutation recipes.
-- `POST /api/runs` — launch a 16-designer Firecracker swarm (`{ input, preset_id? }`).
-- `GET /api/runs/:id/events` — live SSE stream (`scrape_done`, `parent_booted`, `fork_complete`, `agent_state`, `agent_done`, `run_done`).
-- `POST /api/runs/:id/fork-winner` — COW-fork any winning tile into 8 variations (`{ agent_index }`).
+- `GET /api/meta` — 4 presets, 64 art directions, 16 mutation recipes, and supported scales (`16`, `36`, `64`).
+- `POST /api/runs` — launch a 16, 36 (default), or 64-designer Firecracker swarm (`{ input, preset_id?, count? }`).
+- `GET /api/runs/:id/events` — live SSE stream (`scrape_done`, `parent_booted`, `fork_wave`, `agent_state`, `agent_done`, `run_done`).
+- `POST /api/runs/:id/fork-winner` — COW-fork any winning tile (`0..63`) into 16 mutated variations (`{ agent_index }`).
 - `GET /api/runs/:id/agents/:index/html` — view or download (`?download=1`) standalone HTML.
 - `POST /api/eval` — CI eval endpoint wired to `evals/cases.jsonl` in `b3iq.yaml`.
 
