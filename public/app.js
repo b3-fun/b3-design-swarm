@@ -285,21 +285,22 @@ const inspectCurrent = document.getElementById("inspect-current");
 inspectCurrent.onclick = () => inspectDesigner(Number(inspectCurrent.dataset.index));
 
 function designResults(run) {
-  let ready = 0, checked = 0, unconfirmed = 0, fallback = 0;
+  let ready = 0, checked = 0, unconfirmed = 0, fallback = 0, partial = 0;
   for (const a of run.agents) {
     if (a.status !== "ready") continue;
     ready++;
     if (a.spec?.html_check === "matched") checked++;
     if (a.spec?.html_check === "unconfirmed") unconfirmed++;
     if (a.spec?.headline_source === "template") fallback++;
+    else if (a.spec?.copy_truncated) partial++;
   }
-  return {ready, checked, unconfirmed, fallback};
+  return {ready, checked, unconfirmed, fallback, partial};
 }
 
 function paintProgress(run) {
   progress.hidden = !run || run.mode === "example";
   if (progress.hidden) return;
-  const { ready, checked, unconfirmed, fallback } = designResults(run);
+  const { ready, checked, unconfirmed, fallback, partial } = designResults(run);
   const done = run.status === "completed", failed = run.status === "failed";
   const checking = run.agents.filter(a => a.status === "verifying").length;
   const drafting = run.agents.filter(a => a.status === "designing").length;
@@ -317,6 +318,7 @@ function paintProgress(run) {
       checked + unconfirmed ? `${checked}/${ready} ${run.mode === "demo" ? "simulated checks" : "sandbox checks"} matched` : "",
       unconfirmed ? `${unconfirmed} unconfirmed` : "",
       fallback ? `${fallback} template ${fallback === 1 ? "headline" : "headlines"}` : "",
+      partial ? `${partial} partial ${partial === 1 ? "reply" : "replies"}` : "",
       "Select a number to inspect its designer",
     ].filter(Boolean).join(" · ");
   } else if (failed) {
@@ -375,6 +377,7 @@ function renderContribution(run, agent) {
     const fallback = spec.headline_source === "template";
     line("Headline", fallback ? "Template fallback" : demo ? "Simulated response" : "Model response", fallback ? "warning" : "quiet");
   }
+  if (spec.copy_truncated) line("Copy", "Reply cut short · Templates fill missing fields", "warning");
   if (spec.html_check) {
     const matched = spec.html_check === "matched";
     line(demo ? "Simulated check" : "Sandbox check", matched ? "HTML and SHA-256 match" : "Unconfirmed · Local metrics", matched ? "success" : "warning");
@@ -1113,7 +1116,7 @@ function attachRunStream(runId, slot, activity) {
   function complete(run) {
     if (state.sse !== es || !run) return;
     setSlotRun(run);
-    const {ready, checked, unconfirmed, fallback} = designResults(run);
+    const {ready, checked, unconfirmed, fallback, partial} = designResults(run);
     const demo = run.mode === "demo";
     const incomplete = run.vms_cleaned < run.vms_spawned;
     if (ready) {
@@ -1124,6 +1127,7 @@ function attachRunStream(runId, slot, activity) {
       if (checked || unconfirmed) once("checked", "Validation", `${checked}/${ready} HTML checks matched`,
         unconfirmed ? `${unconfirmed} unconfirmed · Local compiler metrics retained` : "Compared file size, SVG count and SHA-256",
         unconfirmed ? "warning" : "success");
+      if (partial) once("partial", "Inference", "Kept partial replies", `${partial} with a complete headline · Templates fill missing fields`, "warning");
       if (fallback) once("fallback","Inference", "Used template headlines", `${fallback} responses needed a fallback`, "warning");
       if (!demo && run.completion_tokens > 0) once("tokens", "Inference","Model usage recorded",
         `${metric(run.prompt_tokens).toLocaleString()} input · ${metric(run.completion_tokens).toLocaleString()} output tokens`);
@@ -1132,7 +1136,7 @@ function attachRunStream(runId, slot, activity) {
       incomplete ? "Some releases were not confirmed" : "Run cleanup complete", incomplete ? "warning" : "success");
     const elapsed = run.total_ms != null ? ` in ${(metric(run.total_ms)/1000).toFixed(1)}s` : "";
     activity?.end(`${ready} ${demo ? "simulated " : ""}designs ready${elapsed}`,
-      {tone:unconfirmed || fallback || incomplete ? "warning" : "success"});
+      {tone:unconfirmed || fallback || partial || incomplete ? "warning" : "success"});
     stopActiveStream();
     setBusyUi(false);
     setLiveStatus("live", `${demo ? "Simulated" : "Done"}${elapsed}`);

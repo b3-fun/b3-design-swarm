@@ -82,7 +82,8 @@ function creativeBrief(direction: ArtDirection, ctx: BriefContext, fork?: { sour
         `Direction: ${direction.name}. ${direction.brief}`,
         fork ? `Variation: ${fork.recipe.instruction} Keep the same offer: ${fork.source.subheadline}`
           : `Angle: ${CREATIVE_ANGLES[direction.index % CREATIVE_ANGLES.length]}. Write a specific headline about what a customer can do.`,
-        'Use {"eyebrow":"2 words","headline":"3-7 original words","subheadline":"one sentence under 100 chars","cta1":"verb + object","cta2":"alternative","stats":[["value","label"]],"features":[["tag","title","one line"]],"motif":["title","value","detail"]}. Give 3 stats and 3 distinct features.',
+        'Write the headline first. Use these keys in order: {"headline":"3-7 words","subheadline":"one sentence","cta1":"verb + object","cta2":"alternative","eyebrow":"2 words","stats":[["value","label"]],"features":[["tag","title","benefit"]],"motif":["title","value","detail"]}.',
+        "Character limits: headline 55, subheadline 90, buttons 20 each. Give 3 short stats and 3 distinct features. Tags and values up to 12 characters, labels and titles 22, benefits 55, motif detail 16.",
       ].filter(Boolean).join("\n"),
     },
   ];
@@ -109,10 +110,14 @@ export function parseAndSanitizeSpec(
   direction: ArtDirection,
   ctx: BriefContext,
   mutationLabel?: string | null,
+  lengthLimited = false,
 ): DesignSpec {
-  const parsed = extractJsonObject(rawText);
+  const complete = lengthLimited ? strictObject(rawText.trim()) : extractJsonObject(rawText);
+  const truncated = lengthLimited && !complete;
+  const parsed = truncated ? completeFields(rawText.trim()) : complete;
+  const evidence = truncated ? { copy_truncated: true } : {};
   const fb = buildDefaultSpec(direction, ctx, mutationLabel);
-  if (!parsed) return { ...fb, headline_source: "template" };
+  if (!parsed) return { ...fb, ...evidence, headline_source: "template" };
 
   const brandName = fb.brand_name;
   const themeName = mutationLabel || cleanText(parsed.theme_name, fb.theme_name, 30);
@@ -204,6 +209,7 @@ export function parseAndSanitizeSpec(
   }
 
   return {
+    ...evidence,
     headline_source: typeof parsed.headline === "string" && parsed.headline.trim() ? "response" : "template",
     brand_name: brandName,
     theme_name: themeName,
@@ -231,6 +237,40 @@ export function buildDefaultSpec(
   return buildConcept(direction, ctx.brandName, ctx.input, ctx.inputKind === "pitch", mutationLabel);
 }
 
+function strictObject(text: string): Record<string, unknown> | null {
+  try {
+    const value = JSON.parse(text);
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+// Only for a length-limited reply. Find the last complete top-level member
+// without treating punctuation in quoted copy or nested data as a boundary.
+// Never invent a closing quote or finish a partial array. JSON.parse still
+// validates the entire retained prefix before the normal field sanitizers run.
+function completeFields(text: string): Record<string, unknown> | null {
+  if (!text.startsWith("{")) return null;
+  let depth = 1, boundary = 0, quoted = false;
+  for (let i = 1; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") {
+      if (--depth === 0) return null; // A closed root with trailing material.
+    } else if (c === "," && depth === 1) boundary = i;
+  }
+  if (depth === 1 && !quoted && /["\]}]$/.test(text)) {
+    const last = strictObject(text + "}");
+    if (last) return last;
+  }
+  return boundary ? strictObject(text.slice(0, boundary) + "}") : null;
+}
+
 function extractJsonObject(raw: string): Record<string, unknown> | null {
   const trimmed = raw.trim();
   const candidates: string[] = [trimmed];
@@ -243,22 +283,8 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   if (first !== -1 && last > first) candidates.push(trimmed.slice(first, last + 1));
 
   for (const cand of candidates) {
-    try {
-      const parsed = JSON.parse(cand);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
-    } catch {
-      try {
-        const cleaned = cand.replace(/,\s*([}\]])/g, "$1");
-        const parsed = JSON.parse(cleaned);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          return parsed as Record<string, unknown>;
-        }
-      } catch {
-        // continue
-      }
-    }
+    const parsed = strictObject(cand) ?? strictObject(cand.replace(/,\s*([}\]])/g, "$1"));
+    if (parsed) return parsed;
   }
   return null;
 }

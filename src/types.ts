@@ -57,6 +57,7 @@ export interface DesignPalette {
 export interface DesignSpec {
   // Optional for snapshots assembled before per-design evidence was recorded.
   headline_source?: "response" | "template";
+  copy_truncated?: boolean;
   html_check?: "matched" | "unconfirmed";
   brand_name: string;
   theme_name: string;

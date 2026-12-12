@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApp } from "../src/app.ts";
-import { B3IQError, estimateRunCostUsd, parseServerTiming } from "../src/b3iq.ts";
+import { B3IQError, HttpB3IQClient, estimateRunCostUsd, parseServerTiming } from "../src/b3iq.ts";
 import {
   buildDefaultSpec,
   compileDesignHtml,
@@ -654,4 +654,97 @@ test("designer evidence survives reload and reports unverifiable HTML and missin
       assert.ok(phases.has(phase), phase);
     }
   } finally { db.close(); }
+});
+
+test("length-limited copy keeps complete fields and treats nested or unfinished text as data", () => {
+  const direction = ART_DIRECTIONS[0];
+  const brief = {
+    input: "Night Shift: pottery classes after work", inputKind: "pitch" as const,
+    brandName: "Night Shift", displayTitle: "Night Shift", scrape: null, fallbackExcerpt: "",
+  };
+  const parse = (text: string, limited = true) => parseAndSanitizeSpec(text, direction, brief, null, limited);
+  const headline = 'Make "cups, {mugs}" <script>test()</script>';
+  const prefix = JSON.stringify({
+    headline, cta1: "Book a wheel", stats: [["Evenings", "Classes"]],
+    notes: {headline: "Wrong headline"},
+    ["__proto__"]: {cta2: "Injected"},
+  }).slice(0, -1);
+  const raw = prefix + ',"features":[["Clay","Incomplete","cut';
+  const recovered = parse(raw);
+  assert.equal(recovered.headline, headline);
+  assert.equal(recovered.headline_source, "response");
+  assert.equal(recovered.copy_truncated, true);
+  assert.equal(recovered.cta_primary, "Book a wheel");
+  assert.equal(recovered.stats[0].value, "Evenings");
+  const template = buildDefaultSpec(direction, brief);
+  assert.deepEqual(recovered.feature_cards, template.feature_cards);
+  assert.equal(recovered.cta_secondary, template.cta_secondary);
+  assert.doesNotMatch(compileDesignHtml(recovered, direction).html, /<script>/i);
+  assert.equal(parse(prefix).headline, headline, "a complete final field can lack the root closing brace");
+  assert.equal(parse(prefix + "}").copy_truncated, undefined, "a complete object at the cap remains complete");
+  assert.equal(parse(raw, false).headline_source, "template", "no recovery for an unmarked malformed response");
+  for (const bad of [
+    '{"headline":"unfinished, }',
+    '{"features":[{"headline":"nested"},',
+    '{"notes":"a quoted example: \\"headline\\": \\"spoof\\"","cta1":"cut',
+    '[{"headline":"inside an array"}',
+    '{"headline":"first"} {"headline":"second"',
+    '{"__proto__":{"headline":"nested"},"features":[',
+  ]) {
+    assert.equal(parse(bad).headline_source, "template", bad);
+  }
+});
+
+test("chat client preserves the provider's length signal", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    choices: [{finish_reason: "length", message: {content: '{"headline":"Book an evening wheel","cta1":"'}}],
+  }));
+  const client = new HttpB3IQClient({
+    b3iqApiUrl: "https://local.invalid", b3iqApiKey: null, inferTimeoutMs: 1000, scrapeTimeoutMs: 1000,
+  });
+  const result = await client.chatCompletion({ model: "test", messages: [], temperature: 0 });
+  assert.equal(result.finish_reason, "length");
+});
+
+test("checked model headlines outrank templates and recovered copy stays labeled without extra calls", async () => {
+  const { db, client, orchestrator } = makeTestHarness();
+  const requests: number[] = [];
+  const write = client.writeFile.bind(client);
+  client.writeFile = (id, path, content) =>
+    write(id, path, content.includes("Unverified") ? content + " " : content);
+  client.chatCompletion = async params => {
+    const prompt = params.messages.find(m => m.role === "user")!.content;
+    const { style } = JSON.parse(prompt.split("\n", 1)[0]);
+    requests.push(params.max_tokens!);
+    const truncated = '{"headline":"Book an evening wheel","cta1":"Book a class","features":[["x","cut';
+    return {
+      content: style < 3 ? '{"headline":"Clay"}' : style < 6 ? truncated :
+        style === 6 ? '{"headline":"Unverified clay workshop tour"}' : "{}",
+      finish_reason: style === 3 ? "length" : style === 4 ? undefined : "stop",
+      completion_tokens: style === 3 ? 360 : params.max_tokens!,
+      model: "fixture", duration_ms: 1, prompt_tokens: 100,
+    };
+  };
+  try {
+    const finished = await orchestrator.launchRun({input:"Night Shift: after-hours pottery lessons", count:16}).completion;
+    assert.equal(finished.status, "completed");
+    assert.equal(requests.length, 16);
+    assert.ok(requests.every(limit => limit > 360 && limit <= 480));
+    const saved = db.getRun(finished.id)!;
+    assert.deepEqual(saved.top_pick_indices.toSorted((a,b) => a-b), [0,1,2]);
+    for (const index of [3,4]) {
+      const agent = saved.agents[index];
+      assert.equal(agent.spec?.copy_truncated, true);
+      assert.equal(agent.spec?.headline, "Book an evening wheel");
+      assert.equal(agent.spec?.headline_source, "response");
+      assert.equal(agent.spec?.html_check, "matched");
+      assert.ok(agent.rank! <= 5);
+    }
+    assert.equal(saved.agents[5].spec?.headline_source, "template", "explicit stop overrides usage");
+    assert.equal(saved.agents[6].spec?.html_check, "unconfirmed");
+    assert.ok(saved.agents[6].score! > saved.agents[0].score!);
+    assert.equal(saved.vms_cleaned, saved.vms_spawned);
+  } finally {
+    db.close();
+  }
 });

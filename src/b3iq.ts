@@ -69,6 +69,7 @@ export interface ChatCompletionParams {
 
 export interface ChatCompletionResult {
   content: string;
+  finish_reason?: string;
   duration_ms: number;
   prompt_tokens: number;
   completion_tokens: number;
@@ -431,7 +432,7 @@ export class HttpB3IQClient implements B3IQClient {
 
     const data = (await res.json()) as {
       model?: string;
-      choices?: Array<{ message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
+      choices?: Array<{ finish_reason?: string; message?: { content?: string | Array<{ type?: string; text?: string }> } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
     const duration_ms = roundMs(performance.now() - started);
@@ -452,6 +453,7 @@ export class HttpB3IQClient implements B3IQClient {
 
     return {
       content,
+      finish_reason: data.choices?.[0]?.finish_reason,
       duration_ms,
       prompt_tokens: typeof data.usage?.prompt_tokens === "number" ? data.usage.prompt_tokens : 0,
       completion_tokens:

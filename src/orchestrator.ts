@@ -35,6 +35,8 @@ import type {
   ScrapeSummary,
 } from "./types.ts";
 
+const COPY_TOKEN_LIMIT = 448;
+
 // Reserve an entire fork batch atomically. Holding a partial reservation
 // while waiting for the rest could deadlock two simultaneous swarms.
 class AsyncSemaphore {
@@ -598,6 +600,7 @@ export class DesignSwarmOrchestrator {
 
     interface InferOutcome {
       raw: string;
+      lengthLimited: boolean;
       inferMs: number;
       promptTokens: number;
       completionTokens: number;
@@ -621,11 +624,13 @@ export class DesignSwarmOrchestrator {
             const infer = await this.#chatWithRetry(
               messages,
               isFork16 ? 0.85 : 0.84,
-              360,
+              COPY_TOKEN_LIMIT,
               signal,
             );
             return {
               raw: infer.content,
+              lengthLimited: infer.finish_reason === "length" ||
+                (!infer.finish_reason && infer.completion_tokens >= COPY_TOKEN_LIMIT),
               inferMs: infer.duration_ms,
               promptTokens: infer.prompt_tokens,
               completionTokens: infer.completion_tokens,
@@ -633,6 +638,7 @@ export class DesignSwarmOrchestrator {
           } catch {
             return {
               raw: "",
+              lengthLimited: false,
               inferMs: roundMs(performance.now() - iStart),
               promptTokens: 0,
               completionTokens: 0,
@@ -852,6 +858,7 @@ export class DesignSwarmOrchestrator {
                   direction,
                   briefCtx,
                   agt.mutation_label,
+                  inferRes.lengthLimited,
                 );
                 const compiled = compileDesignHtml(spec, direction);
 
@@ -989,9 +996,13 @@ export class DesignSwarmOrchestrator {
       );
 
       // ── Phase 4: Rank Top 3 Picks + Tear Down Parent VM + Finalize Telemetry ──
+      const copyPriority = (agent: AgentDesignRecord) => {
+        if (agent.spec?.html_check !== "matched" || agent.spec.headline_source !== "response") return 0;
+        return agent.spec.copy_truncated ? 1 : 2;
+      };
       const ranked = [...run.agents]
         .filter((a) => a.status === "ready")
-        .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+        .sort((a, b) => copyPriority(b) - copyPriority(a) || (b.score ?? 0) - (a.score ?? 0));
 
       const topPickIndices: number[] = [];
       this.#db.transaction(() => {
