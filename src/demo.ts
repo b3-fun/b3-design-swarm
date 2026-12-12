@@ -13,17 +13,13 @@ import { buildDefaultSpec } from "./compiler.ts";
 import { ART_DIRECTIONS, findPreset } from "./directions.ts";
 import type { ScrapeSummary } from "./types.ts";
 
-/**
- * Offline local preview & unit-test client (DEMO_MODE=1).
- * Never used in production B3IQ deploys unless DEMO_MODE=1 is explicitly set.
- */
 export class DemoB3IQClient implements B3IQClient {
   readonly #files = new Map<string, Map<string, string>>();
   readonly #delayMs: number;
   #seq = 0;
 
   constructor(options: { delayMs?: number } = {}) {
-    this.#delayMs = options.delayMs ?? 120;
+    this.#delayMs = options.delayMs ?? 45;
   }
 
   #nextId(prefix: string): string {
@@ -47,12 +43,9 @@ export class DemoB3IQClient implements B3IQClient {
       status_code: 200,
       title: preset ? `${preset.brand_name} — ${preset.hint}` : `${host} — Homepage`,
       tier: "demo-fetch",
-      latency_ms: 210,
+      latency_ms: 42,
       excerpt: preset?.fallback_excerpt || `Live homepage content extracted from ${host}.`,
-      key_points: [
-        preset?.hint || `Modern product landing page for ${host}`,
-        "Verified zero-key managed scrape",
-      ],
+      key_points: [preset?.hint || `Modern landing page for ${host}`],
       error: null,
     };
   }
@@ -60,12 +53,12 @@ export class DemoB3IQClient implements B3IQClient {
   async createSandbox(
     params: CreateSandboxParams,
   ): Promise<{ sandbox: SandboxInfo; duration_ms: number }> {
-    await this.#sleep(Math.min(40, this.#delayMs));
+    await this.#sleep(Math.min(20, this.#delayMs));
     const id = this.#nextId("sbx_demo_parent");
     this.#files.set(id, new Map());
     return {
       sandbox: { id, status: "running", forkable: Boolean(params.forkable) },
-      duration_ms: 24.5,
+      duration_ms: 19.4,
     };
   }
 
@@ -76,7 +69,7 @@ export class DemoB3IQClient implements B3IQClient {
   }
 
   async forkSandbox(sandboxId: string, count: number): Promise<ForkSandboxResult> {
-    await this.#sleep(Math.min(60, this.#delayMs));
+    await this.#sleep(Math.min(35, this.#delayMs));
     const parentFiles = this.#files.get(sandboxId) ?? new Map<string, string>();
     const sandboxes: SandboxInfo[] = [];
     for (let i = 0; i < count; i += 1) {
@@ -87,12 +80,12 @@ export class DemoB3IQClient implements B3IQClient {
     return {
       sandboxes,
       server_timing: [
-        { name: "pause", dur_ms: 0.28 },
-        { name: "snapshot", dur_ms: 14.4 },
-        { name: "restore", dur_ms: 22.8 },
-        { name: "total", dur_ms: 142.6 },
+        { name: "pause", dur_ms: 0.2 },
+        { name: "copy", dur_ms: 92.4 },
+        { name: "start", dur_ms: 54.1 },
+        { name: "total", dur_ms: 147.2 },
       ],
-      duration_ms: 142.6,
+      duration_ms: 147.2,
     };
   }
 
@@ -101,7 +94,7 @@ export class DemoB3IQClient implements B3IQClient {
     cmd: string[],
     _options: ExecCommandOptions,
   ): Promise<ExecCommandResult> {
-    await this.#sleep(Math.min(35, this.#delayMs));
+    await this.#sleep(Math.min(20, this.#delayMs));
     const targetFile = cmd[2] || "/workspace/site.html";
     const content = this.#files.get(sandboxId)?.get(targetFile) ?? "";
     const bytes = Buffer.byteLength(content, "utf8");
@@ -120,7 +113,7 @@ export class DemoB3IQClient implements B3IQClient {
         sha256,
       }),
       stderr: "",
-      duration_ms: 68.4,
+      duration_ms: 48.2,
     };
   }
 
@@ -130,48 +123,50 @@ export class DemoB3IQClient implements B3IQClient {
 
   async chatCompletion(params: ChatCompletionParams): Promise<ChatCompletionResult> {
     const userPrompt = params.messages.find((m) => m.role === "user")?.content ?? "";
-    const jitter = Math.floor(Math.random() * Math.max(40, this.#delayMs * 3));
+    const jitter = Math.floor(Math.random() * Math.max(15, this.#delayMs * 2));
     await this.#sleep(this.#delayMs + jitter);
 
-    const matchedDir =
-      ART_DIRECTIONS.find((d) => userPrompt.includes(d.name)) ?? ART_DIRECTIONS[0];
-    const brandMatch = /Brand:\s*([^\n]+)/.exec(userPrompt);
-    const titleMatch = /Design a distinct homepage concept for:\s*([^\n]+)/.exec(userPrompt);
+    const styleNumMatch = /Style #(\d+):/.exec(userPrompt);
+    const matchedDir = styleNumMatch
+      ? (ART_DIRECTIONS[Number.parseInt(styleNumMatch[1], 10) - 1] ?? ART_DIRECTIONS[0])
+      : (ART_DIRECTIONS.find((d) => userPrompt.includes(d.name)) ?? ART_DIRECTIONS[0]);
+    const brandMatch = /Brand:\s*([^\s(\n]+)/.exec(userPrompt);
     const brand = brandMatch?.[1]?.trim() || "Stripe";
-    const title = titleMatch?.[1]?.trim() || brand;
 
     const spec = buildDefaultSpec(matchedDir, {
-      input: title,
-      inputKind: title.includes(".") ? "url" : "pitch",
+      input: brand.toLowerCase(),
+      inputKind: "url",
       brandName: brand,
-      displayTitle: title,
+      displayTitle: brand.toLowerCase(),
       scrape: null,
       fallbackExcerpt: "",
     });
-    const headlinesByIdx = [
+    const variants = [
       `${spec.brand_name}, distilled to pure signal`,
       `The next era of ${spec.brand_name}`,
-      `Crafted for effortless ${spec.brand_name} scale`,
-      `Every ${spec.brand_name} workflow in one view`,
-      `Ship faster with ${spec.brand_name} today`,
-      `Global velocity powered by ${spec.brand_name}`,
+      `Built for effortless ${spec.brand_name} scale`,
+      `Every ${spec.brand_name} workflow unified`,
+      `Ship faster with ${spec.brand_name} now`,
+      `Global velocity by ${spec.brand_name}`,
       `${spec.brand_name}. Nothing superfluous.`,
       `Inside the future of ${spec.brand_name}`,
-      `Luminous clarity for ${spec.brand_name}`,
-      `Naturally engineered around ${spec.brand_name}`,
-      `Precision instrument for ${spec.brand_name}`,
-      `Monochrome clarity. Maximum ${spec.brand_name}.`,
-      `Accelerate every moment with ${spec.brand_name}`,
-      `Trusted infrastructure behind ${spec.brand_name}`,
-      `Why teams switch to ${spec.brand_name}`,
-      `Meet the new standard in ${spec.brand_name}`,
     ];
-    spec.headline = headlinesByIdx[matchedDir.index % headlinesByIdx.length];
+    const compact = {
+      brand: spec.brand_name,
+      eyebrow: spec.eyebrow,
+      headline: variants[matchedDir.index % variants.length],
+      subheadline: spec.subheadline,
+      cta1: spec.cta_primary,
+      cta2: spec.cta_secondary,
+      stats: spec.stats.map((st) => [st.value, st.label]),
+      features: spec.feature_cards.map((c) => [c.tag, c.title, c.body]),
+      motif: [spec.visual_motif.title, spec.visual_motif.metric_value, spec.visual_motif.delta],
+    };
     return {
-      content: JSON.stringify(spec),
-      duration_ms: 920 + jitter,
-      prompt_tokens: 310,
-      completion_tokens: 265,
+      content: JSON.stringify(compact),
+      duration_ms: 820 + jitter,
+      prompt_tokens: 240,
+      completion_tokens: 175,
       model: params.model,
     };
   }

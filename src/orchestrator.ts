@@ -14,11 +14,11 @@ import type { BriefContext } from "./compiler.ts";
 import type { AppConfig } from "./config.ts";
 import type { DesignSwarmDB } from "./db.ts";
 import {
-  ART_DIRECTIONS,
   MUTATION_RECIPES,
   classifyInput,
   findArtDirection,
   findPreset,
+  selectDirectionsForCount,
 } from "./directions.ts";
 import type {
   AgentDesignRecord,
@@ -30,6 +30,7 @@ import type {
   MutationRecipe,
   RunEvent,
   RunEventType,
+  RunKind,
   ScrapeSummary,
 } from "./types.ts";
 
@@ -72,9 +73,39 @@ class AsyncSemaphore {
   }
 }
 
+export type SupportedScale = 16 | 36 | 64;
+
 export interface LaunchRunInput {
   input: string;
   preset_id?: string | null;
+  count?: number | null;
+}
+
+export function normalizeScale(raw: unknown): SupportedScale {
+  const n = typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10);
+  if (n === 16) return 16;
+  if (n === 64) return 64;
+  return 36; // Default 36 Live AI Designers (6x6 Cinema Wall)
+}
+
+export function planWaveSizes(targetCount: number): number[] {
+  if (targetCount === 36) return [9, 9, 9, 9];
+  if (targetCount === 64) return [8, 8, 8, 8, 8, 8, 8, 8];
+  if (targetCount === 16) return [8, 8];
+  const out: number[] = [];
+  let rem = targetCount;
+  while (rem > 0) {
+    const chunk = Math.min(8, rem);
+    out.push(chunk);
+    rem -= chunk;
+  }
+  return out;
+}
+
+function legacyBenchmarksFor(count: number): { estS: number; estCostUsd: number } {
+  if (count >= 64) return { estS: 380, estCostUsd: 1.65 };
+  if (count >= 36) return { estS: 210, estCostUsd: 0.95 };
+  return { estS: 95, estCostUsd: 0.45 };
 }
 
 export class DesignSwarmOrchestrator {
@@ -90,7 +121,7 @@ export class DesignSwarmOrchestrator {
     this.#config = config;
     this.#db = db;
     this.#b3iq = b3iq;
-    this.#bus.setMaxListeners(300);
+    this.#bus.setMaxListeners(400);
   }
 
   get activeSandboxCount(): number {
@@ -122,13 +153,17 @@ export class DesignSwarmOrchestrator {
   }
 
   launchRun(raw: LaunchRunInput): { run: DesignRunRecord; completion: Promise<DesignRunRecord> } {
+    const scale = normalizeScale(raw.count);
+    const kind: RunKind = scale === 64 ? "swarm64" : scale === 16 ? "swarm16" : "swarm36";
     const runId = `des_${crypto.randomBytes(6).toString("hex")}`;
     const now = new Date().toISOString();
     const preset = raw.preset_id ? findPreset(raw.preset_id) : findPreset(raw.input);
     const cleanedInput = (preset?.input ?? raw.input).trim();
     const classified = classifyInput(cleanedInput);
+    const selectedDirs = selectDirectionsForCount(scale);
+    const legacy = legacyBenchmarksFor(scale);
 
-    const agents: AgentDesignRecord[] = ART_DIRECTIONS.map((dir) => ({
+    const agents: AgentDesignRecord[] = selectedDirs.map((dir) => ({
       id: `agt_${runId.slice(4)}_${String(dir.index).padStart(2, "0")}`,
       run_id: runId,
       agent_index: dir.index,
@@ -160,7 +195,7 @@ export class DesignSwarmOrchestrator {
 
     const run: DesignRunRecord = {
       id: runId,
-      kind: "swarm16",
+      kind,
       parent_run_id: null,
       source_agent_index: null,
       source_direction_name: null,
@@ -175,7 +210,7 @@ export class DesignSwarmOrchestrator {
       fallback_reason: null,
       status: "booting",
       model: this.#config.model,
-      target_count: 16,
+      target_count: scale,
       parent_sandbox_id: null,
       boot_ms: null,
       seed_ms: null,
@@ -189,8 +224,8 @@ export class DesignSwarmOrchestrator {
       prompt_tokens: 0,
       completion_tokens: 0,
       cost_usd: 0,
-      legacy_est_s: 95,
-      legacy_est_cost_usd: 0.45,
+      legacy_est_s: legacy.estS,
+      legacy_est_cost_usd: legacy.estCostUsd,
       completed_count: 0,
       top_pick_indices: [],
       error_message: null,
@@ -248,6 +283,7 @@ export class DesignSwarmOrchestrator {
     const runId = `frk_${crypto.randomBytes(6).toString("hex")}`;
     const now = new Date().toISOString();
     const baseDir = findArtDirection(sourceAgent.direction_id);
+    const legacy = legacyBenchmarksFor(16);
 
     const agents: AgentDesignRecord[] = MUTATION_RECIPES.map((recipe) => {
       const targetDir = recipe.direction_override_id
@@ -286,14 +322,14 @@ export class DesignSwarmOrchestrator {
 
     const run: DesignRunRecord = {
       id: runId,
-      kind: "fork8",
+      kind: "fork16",
       parent_run_id: parentRunId,
       source_agent_index: agentIndex,
       source_direction_name: sourceAgent.direction_name,
       preset_id: parentRun.preset_id,
       input: parentRun.input,
       input_kind: parentRun.input_kind,
-      display_title: `${parentRun.display_title} · ${sourceAgent.direction_name} (×8 Fork)`,
+      display_title: `${parentRun.display_title} · ${sourceAgent.direction_name} (×16 Fork)`,
       normalized_url: parentRun.normalized_url,
       scrape: parentRun.scrape,
       mode: this.#config.demoMode ? "demo" : "live",
@@ -301,7 +337,7 @@ export class DesignSwarmOrchestrator {
       fallback_reason: null,
       status: "booting",
       model: this.#config.model,
-      target_count: 8,
+      target_count: 16,
       parent_sandbox_id: null,
       boot_ms: null,
       seed_ms: null,
@@ -315,8 +351,8 @@ export class DesignSwarmOrchestrator {
       prompt_tokens: 0,
       completion_tokens: 0,
       cost_usd: 0,
-      legacy_est_s: 52,
-      legacy_est_cost_usd: 0.24,
+      legacy_est_s: legacy.estS,
+      legacy_est_cost_usd: legacy.estCostUsd,
       completed_count: 0,
       top_pick_indices: [],
       error_message: null,
@@ -412,9 +448,37 @@ export class DesignSwarmOrchestrator {
         const retryable =
           err instanceof B3IQError && (err.status === 429 || err.status === 502 || err.status === 503);
         if (!retryable || attempt === 1) throw err;
-        await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 380 * (attempt + 1)));
       } finally {
         sem.release();
+      }
+    }
+    throw lastErr;
+  }
+
+  async #forkWaveWithRetry(
+    parentId: string,
+    count: number,
+    metadata: Record<string, string>,
+    signal: AbortSignal,
+    onCreated: (sandboxes: SandboxInfo[]) => void,
+  ): Promise<ForkSandboxResult> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (attempt > 0) {
+        await new Promise((r) => setTimeout(r, 900 * attempt));
+      }
+      try {
+        const res = await this.#b3iq.forkSandbox(parentId, count, metadata, signal);
+        onCreated(res.sandboxes);
+        return res;
+      } catch (err) {
+        lastErr = err;
+        const retryable =
+          err instanceof B3IQError
+            ? err.status === 429 || err.status === 409 || err.status === 502 || err.status === 503
+            : true;
+        if (!retryable || attempt === 2) throw err;
       }
     }
     throw lastErr;
@@ -429,8 +493,14 @@ export class DesignSwarmOrchestrator {
     const startedAt = performance.now();
     const createdSandboxIds: string[] = [];
     const cleanedSandboxIds = new Set<string>();
+    const vmStartTime = new Map<string, number>();
+    let totalVmSeconds = 0;
+    let totalCleanupMs = 0;
+
+    // 16-wide inference pool matches org infer.concurrent=16; 2-wide wave pool keeps <=19 active VMs!
     const inferSem = new AsyncSemaphore(this.#config.inferConcurrency);
-    const isFork8 = run.kind === "fork8";
+    const waveSem = new AsyncSemaphore(2);
+    const isFork16 = run.kind === "fork16";
 
     const metadataBase: Record<string, string> = {
       "swarm.id": run.id,
@@ -439,37 +509,52 @@ export class DesignSwarmOrchestrator {
       ...(this.#config.selfSandboxId ? { head: this.#config.selfSandboxId } : {}),
     };
 
-    const cleanupAllSandboxes = async (): Promise<{ cleaned: number; cleanupMs: number }> => {
-      const cleanupStart = performance.now();
-      const pending = createdSandboxIds.filter((id) => !cleanedSandboxIds.has(id));
+    const registerCreated = (sandboxes: SandboxInfo[]) => {
+      const nowMs = performance.now();
+      for (const sbx of sandboxes) {
+        if (!createdSandboxIds.includes(sbx.id)) {
+          createdSandboxIds.push(sbx.id);
+          vmStartTime.set(sbx.id, nowMs);
+        }
+        this.#activeSandboxes.add(sbx.id);
+      }
+    };
+
+    const destroySandboxes = async (ids: string[]): Promise<number> => {
+      const pending = ids.filter((id) => !cleanedSandboxIds.has(id));
+      if (pending.length === 0) return 0;
+      const cStart = performance.now();
       await Promise.allSettled(
         pending.map(async (id) => {
           try {
             await this.#b3iq.deleteSandbox(id);
             cleanedSandboxIds.add(id);
           } catch {
-            // Leave uncounted if deletion threw unexpected error
+            // Leave uncounted if delete threw unexpected error
           } finally {
+            const born = vmStartTime.get(id);
+            if (born !== undefined) {
+              totalVmSeconds += Math.max(0.05, (performance.now() - born) / 1000);
+              vmStartTime.delete(id);
+            }
             this.#activeSandboxes.delete(id);
           }
         }),
       );
-      return {
-        cleaned: cleanedSandboxIds.size,
-        cleanupMs: roundMs(performance.now() - cleanupStart),
-      };
+      const elapsed = roundMs(performance.now() - cStart);
+      totalCleanupMs = roundMs(totalCleanupMs + elapsed);
+      return elapsed;
     };
 
     try {
-      // ── Phase 1: Boot Parent microVM + Seed verifier IN PARALLEL with Vision Scrape ──
+      // ── Phase 1: Parallel Vision Scrape + Warm Parent MicroVM Boot & Seed ──
       const scrapePromise: Promise<{ scrape: ScrapeSummary | null; ms: number | null }> =
-        !isFork8 && run.normalized_url
+        !isFork16 && run.normalized_url
           ? (async () => {
               const sStart = performance.now();
               try {
                 const scraped = await this.#b3iq.visionScrape(run.normalized_url!, signal);
-                const ms = roundMs(performance.now() - sStart);
-                return { scrape: scraped, ms };
+                return { scrape: scraped, ms: roundMs(performance.now() - sStart) };
               } catch (err) {
                 const ms = roundMs(performance.now() - sStart);
                 return {
@@ -503,18 +588,16 @@ export class DesignSwarmOrchestrator {
           },
           signal,
         );
-        const parentId = booted.sandbox.id;
-        createdSandboxIds.push(parentId);
-        this.#activeSandboxes.add(parentId);
+        registerCreated([booted.sandbox]);
 
         const seedStart = performance.now();
         const seedOps: Promise<void>[] = [
-          this.#b3iq.writeFile(parentId, "/workspace/verify_site.py", VERIFY_SCRIPT_PY, signal),
+          this.#b3iq.writeFile(booted.sandbox.id, "/workspace/verify_site.py", VERIFY_SCRIPT_PY, signal),
         ];
         if (mutationSourceSpec) {
           seedOps.push(
             this.#b3iq.writeFile(
-              parentId,
+              booted.sandbox.id,
               "/workspace/winner_spec.json",
               JSON.stringify(mutationSourceSpec),
               signal,
@@ -522,8 +605,11 @@ export class DesignSwarmOrchestrator {
           );
         }
         await Promise.all(seedOps);
-        const seedMs = roundMs(performance.now() - seedStart);
-        return { parentSandbox: booted.sandbox, bootMs: booted.duration_ms, seedMs };
+        return {
+          parentSandbox: booted.sandbox,
+          bootMs: booted.duration_ms,
+          seedMs: roundMs(performance.now() - seedStart),
+        };
       })();
 
       const [scrapeRes, parentRes] = await Promise.all([scrapePromise, parentPromise]);
@@ -540,8 +626,11 @@ export class DesignSwarmOrchestrator {
         });
       }
 
+      const executionMode: ExecutionMode = this.#config.demoMode ? "demo" : "cow_fork";
+
       this.#db.updateRun(run.id, {
-        status: "forking",
+        status: "running",
+        execution_mode: executionMode,
         parent_sandbox_id: parentRes.parentSandbox.id,
         boot_ms: parentRes.bootMs,
         seed_ms: parentRes.seedMs,
@@ -555,262 +644,255 @@ export class DesignSwarmOrchestrator {
         active_vms: this.activeSandboxCount,
       });
 
-      // ── Phase 2: COW Fork 16 children (2 parallel fork(count=8)) or 8 children (1 fork(count=8)) ──
-      const forkStart = performance.now();
-      let executionMode: ExecutionMode = this.#config.demoMode ? "demo" : "cow_fork";
-      let fallbackReason: string | null = null;
-      const forkBatches: ForkBatchTelemetry[] = [];
-      let childSandboxes: SandboxInfo[] = [];
-
-      const batchSizes = isFork8 ? [8] : [8, 8];
-      const registerCreated = (sandboxes: SandboxInfo[]) => {
-        for (const sbx of sandboxes) {
-          if (!createdSandboxIds.includes(sbx.id)) {
-            createdSandboxIds.push(sbx.id);
-          }
-          this.#activeSandboxes.add(sbx.id);
-        }
-      };
-
-      try {
-        const batchResults = await this.#forkBatches(
-          parentRes.parentSandbox.id,
-          batchSizes,
-          metadataBase,
-          signal,
-          registerCreated,
-        );
-        batchResults.forEach((batch, idx) => {
-          forkBatches.push({
-            batch_index: idx,
-            count: batch.sandboxes.length,
-            duration_ms: batch.duration_ms,
-            server_timing: batch.server_timing,
-            sandbox_ids: batch.sandboxes.map((s) => s.id),
-          });
-          childSandboxes.push(...batch.sandboxes);
-        });
-      } catch (err) {
-        const isConcurrency =
-          err instanceof B3IQError && err.status === 429;
-        if (isConcurrency) {
-          // Do not compound org 429 by trying 16 parallel creates; surface cleanly after cleanup
-          throw err;
-        }
-        // Fallback: parallel sandbox create only if fork endpoint itself is unavailable
-        executionMode = "parallel_create";
-        fallbackReason = err instanceof Error ? err.message : String(err);
-        childSandboxes = await Promise.all(
-          run.agents.map(async (agt) => {
-            const created = await this.#b3iq.createSandbox(
-              {
-                template: this.#config.sandboxTemplate,
-                vcpu: this.#config.sandboxVcpu,
-                memory_mib: this.#config.sandboxMemoryMib,
-                timeout_s: this.#config.sandboxTimeoutS,
-                egress: { mode: "deny" },
-                metadata: { ...metadataBase, role: `designer-${agt.agent_index}` },
-              },
-              signal,
-            );
-            registerCreated([created.sandbox]);
-            await this.#b3iq.writeFile(
-              created.sandbox.id,
-              "/workspace/verify_site.py",
-              VERIFY_SCRIPT_PY,
-              signal,
-            );
-            return created.sandbox;
-          }),
-        );
+      // ── Phase 2: Fire ALL N LLM Inferences immediately through 16-wide semaphore ──
+      // Running inferences concurrently with pipelined COW waves cuts total wall-clock nearly in half!
+      interface InferOutcome {
+        raw: string;
+        inferMs: number;
+        promptTokens: number;
+        completionTokens: number;
       }
 
-      const forkMs = roundMs(performance.now() - forkStart);
-      registerCreated(childSandboxes);
+      const inferPromises = new Map<number, Promise<InferOutcome>>();
+      for (const agt of run.agents) {
+        const direction: ArtDirection = findArtDirection(agt.direction_id);
+        const recipe: MutationRecipe | null = isFork16
+          ? (MUTATION_RECIPES[agt.agent_index] ?? null)
+          : null;
+        const messages =
+          isFork16 && mutationSourceSpec && recipe
+            ? buildMutationMessages(mutationSourceSpec, direction, recipe, briefCtx)
+            : buildAgentMessages(direction, briefCtx);
 
-      this.#db.updateRun(run.id, {
-        status: "running",
-        execution_mode: executionMode,
-        fallback_reason: fallbackReason,
-        fork_ms: forkMs,
-        fork_batches: forkBatches,
-        vms_spawned: createdSandboxIds.length,
-      });
-
-      run.agents.forEach((agt, idx) => {
-        const sbx = childSandboxes[idx];
-        agt.sandbox_id = sbx?.id ?? null;
-        agt.status = "vm_booted";
-        this.#db.updateAgent(agt.id, { sandbox_id: agt.sandbox_id, status: "vm_booted" });
-      });
-
-      this.#emit(run.id, "fork_complete", {
-        execution_mode: executionMode,
-        fallback_reason: fallbackReason,
-        fork_ms: forkMs,
-        fork_batches: forkBatches,
-        vms_spawned: createdSandboxIds.length,
-        active_vms: this.activeSandboxCount,
-        sandbox_map: run.agents.map((a) => ({
-          agent_index: a.agent_index,
-          sandbox_id: a.sandbox_id,
-        })),
-      });
-
-      // ── Phase 3: Launch ALL 16 (or 8) AI Designers in parallel (concurrency = 16!) ──
-      let completedCount = 0;
-      let totalPromptTokens = 0;
-      let totalCompletionTokens = 0;
-
-      await Promise.all(
-        run.agents.map(async (agt) => {
-          const agentStart = performance.now();
-          agt.started_at = new Date().toISOString();
-          agt.status = "designing";
-          this.#db.updateAgent(agt.id, { status: "designing", started_at: agt.started_at });
-          this.#emit(run.id, "agent_state", {
-            agent_index: agt.agent_index,
-            status: "designing",
-            sandbox_id: agt.sandbox_id,
-          });
-
-          const direction: ArtDirection = findArtDirection(agt.direction_id);
-          const recipe: MutationRecipe | null = isFork8
-            ? (MUTATION_RECIPES[agt.agent_index] ?? null)
-            : null;
-
-          const messages =
-            isFork8 && mutationSourceSpec && recipe
-              ? buildMutationMessages(mutationSourceSpec, direction, recipe, briefCtx)
-              : buildAgentMessages(direction, briefCtx);
-
-          let rawModelText = "";
-          let inferMs = 0;
-          let promptTokens = 0;
-          let completionTokens = 0;
-
+        const p = (async (): Promise<InferOutcome> => {
+          const iStart = performance.now();
           try {
             const infer = await this.#chatWithRetry(
               inferSem,
               messages,
-              isFork8 ? 0.72 : 0.65,
-              460,
+              isFork16 ? 0.72 : 0.68,
+              260,
               signal,
             );
-            rawModelText = infer.content;
-            inferMs = infer.duration_ms;
-            promptTokens = infer.prompt_tokens;
-            completionTokens = infer.completion_tokens;
+            return {
+              raw: infer.content,
+              inferMs: infer.duration_ms,
+              promptTokens: infer.prompt_tokens,
+              completionTokens: infer.completion_tokens,
+            };
           } catch {
-            // Resilient fallback to domain-tailored spec so the 4x4 grid is ALWAYS 16/16 complete
-            inferMs = roundMs(performance.now() - agentStart);
+            return {
+              raw: "",
+              inferMs: roundMs(performance.now() - iStart),
+              promptTokens: 0,
+              completionTokens: 0,
+            };
           }
+        })();
+        inferPromises.set(agt.agent_index, p);
+      }
 
-          totalPromptTokens += promptTokens;
-          totalCompletionTokens += completionTokens;
+      // ── Phase 3: Pipelined Firecracker COW Fork Waves (max 2 waves live = <=19 VMs!) ──
+      const waveSizes = planWaveSizes(run.agents.length);
+      const waveSlices: Array<{ waveIndex: number; agents: AgentDesignRecord[] }> = [];
+      let cursor = 0;
+      waveSizes.forEach((size, waveIndex) => {
+        waveSlices.push({
+          waveIndex,
+          agents: run.agents.slice(cursor, cursor + size),
+        });
+        cursor += size;
+      });
 
-          const spec = parseAndSanitizeSpec(
-            rawModelText,
-            direction,
-            briefCtx,
-            agt.mutation_label,
-          );
-          const compiled = compileDesignHtml(spec, direction);
+      const forkBatches: ForkBatchTelemetry[] = new Array(waveSlices.length);
+      let completedCount = 0;
+      let totalPromptTokens = 0;
+      let totalCompletionTokens = 0;
+      let firstForkMs: number | null = null;
+      let cumulativeForkMs = 0;
 
-          agt.status = "verifying";
-          this.#db.updateAgent(agt.id, { status: "verifying", infer_ms: inferMs });
-          this.#emit(run.id, "agent_state", {
-            agent_index: agt.agent_index,
-            status: "verifying",
-            sandbox_id: agt.sandbox_id,
-            infer_ms: inferMs,
-          });
+      await Promise.all(
+        waveSlices.map(async ({ waveIndex, agents: waveAgents }) => {
+          await waveSem.acquire(signal);
+          let waveChildIds: string[] = [];
+          try {
+            const forked = await this.#forkWaveWithRetry(
+              parentRes.parentSandbox.id,
+              waveAgents.length,
+              { ...metadataBase, role: `wave-${waveIndex}` },
+              signal,
+              registerCreated,
+            );
 
-          // Write & verify compiled standalone HTML inside this agent's REAL isolated Firecracker microVM
-          let execMs = 0;
-          let verifiedBytes = compiled.byte_size;
-          let verifiedSvgs = compiled.svg_count;
-          let verifiedBrokenImgs = compiled.broken_img_count;
-          let verifiedSha = compiled.local_sha256;
+            waveChildIds = forked.sandboxes.map((s) => s.id);
+            if (firstForkMs === null) firstForkMs = forked.duration_ms;
+            cumulativeForkMs = roundMs(cumulativeForkMs + forked.duration_ms);
 
-          if (agt.sandbox_id) {
-            const execStart = performance.now();
-            try {
-              await this.#b3iq.writeFile(agt.sandbox_id, "/workspace/site.html", compiled.html, signal);
-              const execRes = await this.#b3iq.execCommand(
-                agt.sandbox_id,
-                ["python3", "/workspace/verify_site.py", "/workspace/site.html"],
-                { cwd: "/workspace", timeoutMs: this.#config.execTimeoutMs, signal },
-              );
-              execMs = roundMs(performance.now() - execStart);
-              const parsedOut = safeParseVerifyStdout(execRes.stdout);
-              if (parsedOut) {
-                verifiedBytes = parsedOut.bytes;
-                verifiedSvgs = parsedOut.svg_count;
-                verifiedBrokenImgs = parsedOut.broken_img_count;
-                verifiedSha = parsedOut.sha256;
-              }
-            } catch {
-              execMs = roundMs(performance.now() - execStart);
+            const batchTelemetry: ForkBatchTelemetry = {
+              batch_index: waveIndex,
+              count: forked.sandboxes.length,
+              duration_ms: forked.duration_ms,
+              server_timing: forked.server_timing,
+              sandbox_ids: waveChildIds,
+            };
+            forkBatches[waveIndex] = batchTelemetry;
+
+            waveAgents.forEach((agt, localIdx) => {
+              agt.sandbox_id = forked.sandboxes[localIdx]?.id ?? null;
+              agt.status = "designing";
+              agt.started_at = new Date().toISOString();
+              this.#db.updateAgent(agt.id, {
+                sandbox_id: agt.sandbox_id,
+                status: "designing",
+                started_at: agt.started_at,
+              });
+            });
+
+            this.#db.updateRun(run.id, {
+              fork_ms: firstForkMs,
+              fork_batches: forkBatches.filter(Boolean),
+              vms_spawned: createdSandboxIds.length,
+            });
+
+            this.#emit(run.id, "fork_wave", {
+              wave_index: waveIndex,
+              total_waves: waveSlices.length,
+              batch: batchTelemetry,
+              fork_ms: firstForkMs,
+              vms_spawned: createdSandboxIds.length,
+              active_vms: this.activeSandboxCount,
+              sandbox_map: waveAgents.map((a) => ({
+                agent_index: a.agent_index,
+                sandbox_id: a.sandbox_id,
+              })),
+            });
+
+            // Process all agents in this wave concurrently inside their own isolated microVMs
+            await Promise.all(
+              waveAgents.map(async (agt) => {
+                const agentStart = performance.now();
+                const direction = findArtDirection(agt.direction_id);
+                const inferRes = await inferPromises.get(agt.agent_index)!;
+
+                totalPromptTokens += inferRes.promptTokens;
+                totalCompletionTokens += inferRes.completionTokens;
+
+                const spec = parseAndSanitizeSpec(
+                  inferRes.raw,
+                  direction,
+                  briefCtx,
+                  agt.mutation_label,
+                );
+                const compiled = compileDesignHtml(spec, direction);
+
+                agt.status = "verifying";
+                this.#db.updateAgent(agt.id, { status: "verifying", infer_ms: inferRes.inferMs });
+                this.#emit(run.id, "agent_state", {
+                  agent_index: agt.agent_index,
+                  status: "verifying",
+                  sandbox_id: agt.sandbox_id,
+                  infer_ms: inferRes.inferMs,
+                });
+
+                let execMs = 0;
+                let verifiedBytes = compiled.byte_size;
+                let verifiedSvgs = compiled.svg_count;
+                let verifiedBrokenImgs = compiled.broken_img_count;
+                let verifiedSha = compiled.local_sha256;
+
+                if (agt.sandbox_id) {
+                  const execStart = performance.now();
+                  try {
+                    await this.#b3iq.writeFile(
+                      agt.sandbox_id,
+                      "/workspace/site.html",
+                      compiled.html,
+                      signal,
+                    );
+                    const execRes = await this.#b3iq.execCommand(
+                      agt.sandbox_id,
+                      ["python3", "/workspace/verify_site.py", "/workspace/site.html"],
+                      { cwd: "/workspace", timeoutMs: this.#config.execTimeoutMs, signal },
+                    );
+                    execMs = roundMs(performance.now() - execStart);
+                    const parsedOut = safeParseVerifyStdout(execRes.stdout);
+                    if (parsedOut) {
+                      verifiedBytes = parsedOut.bytes;
+                      verifiedSvgs = parsedOut.svg_count;
+                      verifiedBrokenImgs = parsedOut.broken_img_count;
+                      verifiedSha = parsedOut.sha256;
+                    }
+                  } catch {
+                    execMs = roundMs(performance.now() - execStart);
+                  }
+                }
+
+                const totalMs = roundMs(Math.max(inferRes.inferMs + execMs, performance.now() - agentStart));
+                const score = scoreCompiledDesign(spec, {
+                  svgCount: verifiedSvgs,
+                  brokenImgCount: verifiedBrokenImgs,
+                  byteSize: verifiedBytes,
+                  inferMs: inferRes.inferMs,
+                  execMs,
+                  directionIndex: agt.agent_index,
+                });
+
+                agt.status = "ready";
+                agt.infer_ms = inferRes.inferMs;
+                agt.exec_ms = execMs;
+                agt.total_ms = totalMs;
+                agt.prompt_tokens = inferRes.promptTokens;
+                agt.completion_tokens = inferRes.completionTokens;
+                agt.spec = spec;
+                agt.html = compiled.html;
+                agt.byte_size = verifiedBytes;
+                agt.svg_count = verifiedSvgs;
+                agt.broken_img_count = verifiedBrokenImgs;
+                agt.sha256 = verifiedSha;
+                agt.score = score;
+                agt.finished_at = new Date().toISOString();
+
+                completedCount += 1;
+
+                this.#db.updateAgent(agt.id, {
+                  status: "ready",
+                  infer_ms: inferRes.inferMs,
+                  exec_ms: execMs,
+                  total_ms: totalMs,
+                  prompt_tokens: inferRes.promptTokens,
+                  completion_tokens: inferRes.completionTokens,
+                  spec,
+                  html: compiled.html,
+                  byte_size: verifiedBytes,
+                  svg_count: verifiedSvgs,
+                  broken_img_count: verifiedBrokenImgs,
+                  sha256: verifiedSha,
+                  score,
+                  finished_at: agt.finished_at,
+                });
+
+                this.#db.updateRun(run.id, { completed_count: completedCount });
+
+                this.#emit(run.id, "agent_done", {
+                  agent: { ...agt },
+                  completed_count: completedCount,
+                  target_count: run.target_count,
+                  elapsed_ms: roundMs(performance.now() - startedAt),
+                });
+              }),
+            );
+          } finally {
+            // Immediately destroy this wave's child VMs before releasing the wave slot!
+            if (waveChildIds.length > 0) {
+              await destroySandboxes(waveChildIds);
+              this.#db.updateRun(run.id, { vms_cleaned: cleanedSandboxIds.size });
             }
+            waveSem.release();
           }
-
-          const totalMs = roundMs(performance.now() - agentStart);
-          const score = scoreCompiledDesign(spec, {
-            svgCount: verifiedSvgs,
-            brokenImgCount: verifiedBrokenImgs,
-            byteSize: verifiedBytes,
-            inferMs,
-            execMs,
-            directionIndex: agt.agent_index,
-          });
-
-          agt.status = "ready";
-          agt.infer_ms = inferMs;
-          agt.exec_ms = execMs;
-          agt.total_ms = totalMs;
-          agt.prompt_tokens = promptTokens;
-          agt.completion_tokens = completionTokens;
-          agt.spec = spec;
-          agt.html = compiled.html;
-          agt.byte_size = verifiedBytes;
-          agt.svg_count = verifiedSvgs;
-          agt.broken_img_count = verifiedBrokenImgs;
-          agt.sha256 = verifiedSha;
-          agt.score = score;
-          agt.finished_at = new Date().toISOString();
-
-          completedCount += 1;
-
-          this.#db.updateAgent(agt.id, {
-            status: "ready",
-            infer_ms: inferMs,
-            exec_ms: execMs,
-            total_ms: totalMs,
-            prompt_tokens: promptTokens,
-            completion_tokens: completionTokens,
-            spec,
-            html: compiled.html,
-            byte_size: verifiedBytes,
-            svg_count: verifiedSvgs,
-            broken_img_count: verifiedBrokenImgs,
-            sha256: verifiedSha,
-            score,
-            finished_at: agt.finished_at,
-          });
-
-          this.#db.updateRun(run.id, { completed_count: completedCount });
-
-          this.#emit(run.id, "agent_done", {
-            agent: { ...agt },
-            completed_count: completedCount,
-            target_count: run.target_count,
-            elapsed_ms: roundMs(performance.now() - startedAt),
-          });
         }),
       );
 
-      // ── Phase 4: Auto-rank Top 3 Picks + Tear Down ALL VMs cleanly ──
+      // ── Phase 4: Rank Top 3 Picks + Tear Down Parent VM + Finalize Telemetry ──
       const ranked = [...run.agents]
         .filter((a) => a.status === "ready")
         .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
@@ -825,22 +907,28 @@ export class DesignSwarmOrchestrator {
         this.#db.updateAgent(agt.id, { rank, is_top_pick: isTop });
       });
 
-      const { cleaned, cleanupMs } = await cleanupAllSandboxes();
+      await destroySandboxes(createdSandboxIds);
+
       const totalMs = roundMs(performance.now() - startedAt);
-      const vmSeconds = (totalMs / 1000) * createdSandboxIds.length;
+      const avgWaveForkMs =
+        forkBatches.filter(Boolean).length > 0
+          ? roundMs(cumulativeForkMs / forkBatches.filter(Boolean).length)
+          : firstForkMs;
       const costUsd = estimateRunCostUsd({
         promptTokens: totalPromptTokens,
         completionTokens: totalCompletionTokens,
-        vmSeconds,
+        vmSeconds: totalVmSeconds,
         usedVisionScrape: Boolean(scrapeRes.scrape && scrapeRes.scrape.status_code > 0),
       });
 
       this.#db.updateRun(run.id, {
         status: "completed",
+        fork_ms: avgWaveForkMs,
+        fork_batches: forkBatches.filter(Boolean),
         total_ms: totalMs,
-        cleanup_ms: cleanupMs,
+        cleanup_ms: totalCleanupMs,
         vms_spawned: createdSandboxIds.length,
-        vms_cleaned: cleaned,
+        vms_cleaned: cleanedSandboxIds.size,
         prompt_tokens: totalPromptTokens,
         completion_tokens: totalCompletionTokens,
         cost_usd: costUsd,
@@ -856,85 +944,17 @@ export class DesignSwarmOrchestrator {
       });
       return finalRun;
     } finally {
-      // Safety net: guarantee zero leaked Firecracker microVMs on error or abort
+      // Safety net: guarantee ZERO leaked microVMs on error or abort
       const remaining = createdSandboxIds.filter((id) => !cleanedSandboxIds.has(id));
       if (remaining.length > 0) {
-        const { cleaned, cleanupMs } = await cleanupAllSandboxes();
+        await destroySandboxes(remaining);
         this.#db.updateRun(run.id, {
           vms_spawned: createdSandboxIds.length,
-          vms_cleaned: cleaned,
-          cleanup_ms: cleanupMs,
+          vms_cleaned: cleanedSandboxIds.size,
+          cleanup_ms: totalCleanupMs,
         });
       }
     }
-  }
-
-  async #forkBatches(
-    parentId: string,
-    batchSizes: number[],
-    metadataBase: Record<string, string>,
-    signal: AbortSignal,
-    onCreated: (sandboxes: SandboxInfo[]) => void,
-  ): Promise<ForkSandboxResult[]> {
-    const forkOne = async (count: number, idx: number): Promise<ForkSandboxResult> => {
-      const res = await this.#b3iq.forkSandbox(
-        parentId,
-        count,
-        { ...metadataBase, role: `designer-batch-${idx}` },
-        signal,
-      );
-      onCreated(res.sandboxes);
-      return res;
-    };
-
-    if (batchSizes.length === 1) {
-      const single = await forkOne(batchSizes[0], 0);
-      return [single];
-    }
-
-    // Fire BOTH fork(count=8) calls in parallel to spawn 16 real Firecracker children at once!
-    const settled = await Promise.allSettled(
-      batchSizes.map((count, idx) => forkOne(count, idx)),
-    );
-
-    const results: ForkSandboxResult[] = [];
-    const failedIndices: number[] = [];
-
-    settled.forEach((outcome, idx) => {
-      if (outcome.status === "fulfilled") {
-        results[idx] = outcome.value;
-      } else {
-        failedIndices.push(idx);
-      }
-    });
-
-    if (failedIndices.length === 0) {
-      return results;
-    }
-
-    // If one parallel batch hit a snapshot lock or transient 429 burst, retry up to 2 times cleanly
-    if (failedIndices.length === 1) {
-      const retryIdx = failedIndices[0];
-      let lastErr: unknown =
-        settled[retryIdx].status === "rejected" ? settled[retryIdx].reason : null;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        if (attempt > 0 || (lastErr instanceof B3IQError && lastErr.status === 429)) {
-          await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
-        }
-        try {
-          results[retryIdx] = await forkOne(batchSizes[retryIdx], retryIdx);
-          return results;
-        } catch (err) {
-          lastErr = err;
-        }
-      }
-      throw lastErr;
-    }
-
-    const firstRejection = settled.find((s) => s.status === "rejected");
-    throw firstRejection?.status === "rejected"
-      ? firstRejection.reason
-      : new Error("Parallel fork batches failed");
   }
 }
 

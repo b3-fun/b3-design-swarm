@@ -1,4 +1,4 @@
-export type RunKind = "swarm16" | "fork8";
+export type RunKind = "swarm16" | "swarm36" | "swarm64" | "fork16";
 export type RunMode = "live" | "demo";
 export type ExecutionMode = "pending" | "cow_fork" | "wave_microvm" | "parallel_create" | "demo";
 export type RunStatus = "booting" | "forking" | "running" | "completed" | "failed";
@@ -72,13 +72,76 @@ export interface DesignSpec {
   proof_logos: string[];
 }
 
+export type LayoutArchetype =
+  | "swiss"
+  | "keynote"
+  | "luxury"
+  | "bento"
+  | "brutalist"
+  | "fintech"
+  | "minimal"
+  | "magazine"
+  | "glass"
+  | "organic"
+  | "industrial"
+  | "monochrome"
+  | "gradient"
+  | "trust"
+  | "newspaper"
+  | "split"
+  | "poster"
+  | "cockpit"
+  | "terminal"
+  | "memo";
+
+export type MotifVariant =
+  | "bauhaus"
+  | "aurora-curve"
+  | "arch-crest"
+  | "bento-bars"
+  | "brutal-stamp"
+  | "ledger-line"
+  | "orbit"
+  | "cover-orb"
+  | "glass-stack"
+  | "leaf-topo"
+  | "dial-scope"
+  | "iso-prism"
+  | "velocity-wave"
+  | "shield-pulse"
+  | "print-bars"
+  | "split-steps"
+  | "radar-grid"
+  | "chronograph"
+  | "terminal-bars"
+  | "data-multi";
+
+export interface DirectionTheme {
+  bg: string;
+  bg2: string;
+  surface: string;
+  ink: string;
+  muted: string;
+  accent: string;
+  accent2: string;
+  accentInk: string;
+  border: string;
+  serif?: boolean;
+  mono?: boolean;
+  texture?: "none" | "dots" | "grid" | "scanlines" | "mesh" | "blueprint";
+}
+
 export interface ArtDirection {
   index: number;
   id: string;
   name: string;
+  short_name: string;
   category: string;
   tone: "light" | "dark" | "warm" | "vivid";
   brief: string;
+  layout: LayoutArchetype;
+  motif: MotifVariant;
+  theme: DirectionTheme;
   default_palette: DesignPalette;
   accent_style: string;
 }
@@ -198,6 +261,7 @@ export type RunEventType =
   | "snapshot"
   | "scrape_done"
   | "parent_booted"
+  | "fork_wave"
   | "fork_complete"
   | "agent_state"
   | "agent_done"

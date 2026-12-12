@@ -1,5 +1,5 @@
-{"id":"art-directions-16","input":{"action":"validate_directions"},"expected":{"contains":"16 art directions"}}
-{"id":"compile-all-16","input":{"action":"compile_all_16","brand":"Stripe","pitch":"Financial infrastructure for the internet"},"expected":{"contains":"16/16 compiled · 0 broken imgs"}}
-{"id":"server-timing","input":{"action":"parse_server_timing","header":"pause;dur=0.22, snapshot;dur=11.8, restore;dur=14.6, total;dur=28.4"},"expected":{"contains":"total=28.4ms"}}
-{"id":"spec-sanitizer","input":{"action":"parse_spec","raw":"```json\n{\"brand_name\":\"AeroHop\",\"headline\":\"Manhattan to JFK in 7 Minutes\",\"cta_primary\":\"Book Flight\"}\n```"},"expected":{"contains":"brand=AeroHop"}}
-{"id":"cost-model","input":{"action":"cost_estimate","prompt_tokens":14000,"completion_tokens":8000,"vm_seconds":110},"expected":{"contains":"usd="}}
+{"id":"art-directions-64","input":{"action":"validate_directions"},"expected":{"contains":"64 art directions"}}
+{"id":"compile-all-64","input":{"action":"compile_all_64","brand":"Stripe","pitch":"Financial infrastructure for the internet"},"expected":{"contains":"64/64 compiled · 0 broken imgs"}}
+{"id":"server-timing","input":{"action":"parse_server_timing","header":"pause;dur=0.22, copy;dur=114.8, start;dur=49.6, total;dur=165.4"},"expected":{"contains":"total=165.4ms"}}
+{"id":"spec-sanitizer","input":{"action":"parse_spec","raw":"```json\n{\"brand\":\"AeroHop\",\"headline\":\"Manhattan to JFK in 7 Minutes\",\"cta1\":\"Book Flight\"}\n```"},"expected":{"contains":"brand=AeroHop"}}
+{"id":"cost-model","input":{"action":"cost_estimate","prompt_tokens":28000,"completion_tokens":12000,"vm_seconds":160},"expected":{"contains":"usd="}}

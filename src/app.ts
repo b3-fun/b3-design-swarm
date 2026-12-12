@@ -8,11 +8,12 @@ import { buildDefaultSpec, compileDesignHtml, parseAndSanitizeSpec } from "./com
 import type { AppConfig } from "./config.ts";
 import type { DesignSwarmDB } from "./db.ts";
 import { ART_DIRECTIONS, MUTATION_RECIPES, PRESETS } from "./directions.ts";
+import { normalizeScale } from "./orchestrator.ts";
 import type { DesignSwarmOrchestrator } from "./orchestrator.ts";
 import type { RunEvent } from "./types.ts";
 
 const PUBLIC_DIR = fileURLToPath(new URL("../public", import.meta.url));
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "2.0.0";
 
 const STATIC_FILES: Record<string, { file: string; contentType: string; binary?: boolean }> = {
   "/": { file: "index.html", contentType: "text/html; charset=utf-8" },
@@ -64,8 +65,19 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
       version: APP_VERSION,
       model: config.model,
       demo_mode: config.demoMode,
+      default_count: 36,
+      supported_counts: [16, 36, 64],
+      fork_count: 16,
       presets: PRESETS,
-      directions: ART_DIRECTIONS,
+      directions: ART_DIRECTIONS.map((d) => ({
+        index: d.index,
+        id: d.id,
+        name: d.name,
+        short_name: d.short_name,
+        category: d.category,
+        tone: d.tone,
+        brief: d.brief,
+      })),
       mutations: MUTATION_RECIPES,
     });
   });
@@ -90,6 +102,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
 
     const input = typeof body.input === "string" ? body.input.trim() : "";
     const presetId = typeof body.preset_id === "string" ? body.preset_id.trim() : null;
+    const count = normalizeScale(body.count);
 
     if (!input && !presetId) {
       return c.json(
@@ -104,7 +117,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
       );
     }
 
-    const { run } = orchestrator.launchRun({ input, preset_id: presetId });
+    const { run } = orchestrator.launchRun({ input, preset_id: presetId, count });
     return c.json({ run }, 201);
   });
 
@@ -142,9 +155,9 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
 
     const agentIndex =
       typeof body.agent_index === "number" ? Math.floor(body.agent_index) : Number.NaN;
-    if (!Number.isInteger(agentIndex) || agentIndex < 0 || agentIndex > 15) {
+    if (!Number.isInteger(agentIndex) || agentIndex < 0 || agentIndex > 63) {
       return c.json(
-        { error: "validation_error", detail: "agent_index must be an integer between 0 and 15" },
+        { error: "validation_error", detail: "agent_index must be an integer between 0 and 63" },
         400,
       );
     }
@@ -281,17 +294,18 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
 
     if (action === "validate_directions") {
       return c.json({
-        ok: ART_DIRECTIONS.length === 16 && MUTATION_RECIPES.length === 8,
+        ok: ART_DIRECTIONS.length === 64 && MUTATION_RECIPES.length === 16,
         summary: `${ART_DIRECTIONS.length} art directions · ${MUTATION_RECIPES.length} mutation recipes`,
       });
     }
 
-    if (action === "compile_all_16") {
+    if (action === "compile_all_64" || action === "compile_all_16") {
       const brand = String(input.brand ?? "Stripe");
       const pitch = String(input.pitch ?? "Financial infrastructure");
+      const target = action === "compile_all_16" ? ART_DIRECTIONS.slice(0, 16) : ART_DIRECTIONS;
       let brokenImgs = 0;
       let compiledOk = 0;
-      for (const dir of ART_DIRECTIONS) {
+      for (const dir of target) {
         const spec = buildDefaultSpec(dir, {
           input: pitch,
           inputKind: "pitch",
@@ -307,8 +321,8 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
         }
       }
       return c.json({
-        ok: compiledOk === 16 && brokenImgs === 0,
-        summary: `${compiledOk}/16 compiled · ${brokenImgs} broken imgs`,
+        ok: compiledOk === target.length && brokenImgs === 0,
+        summary: `${compiledOk}/${target.length} compiled · ${brokenImgs} broken imgs`,
       });
     }
 
@@ -338,9 +352,9 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
 
     if (action === "cost_estimate") {
       const usd = estimateRunCostUsd({
-        promptTokens: Number(input.prompt_tokens ?? 10000),
-        completionTokens: Number(input.completion_tokens ?? 5000),
-        vmSeconds: Number(input.vm_seconds ?? 100),
+        promptTokens: Number(input.prompt_tokens ?? 25000),
+        completionTokens: Number(input.completion_tokens ?? 10000),
+        vmSeconds: Number(input.vm_seconds ?? 140),
       });
       return c.json({
         ok: usd > 0 && usd < 1,

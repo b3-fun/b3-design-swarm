@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Design Swarm — 16 Live AI Designers in ~8 Seconds on B3IQ</title>
-  <meta name="description" content="Launch 16 simultaneous AI designers in isolated Firecracker microVMs to redesign any website or startup pitch in ~8 seconds on B3IQ." />
+  <title>Design Swarm — 36 to 64 Live AI Designers in Seconds on B3IQ</title>
+  <meta name="description" content="Launch 36 or 64 simultaneous AI designers in isolated Firecracker microVMs to redesign any website or startup pitch in seconds on B3IQ." />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/b3iq-ui.css" />
   <link rel="stylesheet" href="/styles.css" />
@@ -24,7 +24,7 @@
             </svg>
           </span>
           <span class="brand-name">Design Swarm</span>
-          <span class="brand-sub">16 Live AI Designers in ~8 Seconds</span>
+          <span class="brand-sub">36–64 Live AI Designers in Seconds</span>
         </a>
       </div>
 
@@ -62,12 +62,24 @@
     </header>
 
     <main class="studio-main">
-      <!-- ── Command Bar + One-Click Presets ─────────────────────────────── -->
+      <!-- ── Command Bar + Presets + 16 / 36 Wall / 64 Mega Selector ──────── -->
       <section class="b3-card command-card" aria-label="Launch Design Swarm">
         <div class="presets-row">
-          <span class="presets-label">Try live:</span>
-          <div id="presets-list" class="presets-chips"></div>
+          <div class="presets-left">
+            <span class="presets-label">Try live:</span>
+            <div id="presets-list" class="presets-chips"></div>
+          </div>
+
+          <div class="scale-wrap">
+            <span class="presets-label">Swarm size:</span>
+            <div id="scale-selector" class="b3-seg" role="group" aria-label="Swarm size">
+              <button type="button" data-scale="16" aria-pressed="false">16</button>
+              <button type="button" data-scale="36" class="active" aria-pressed="true">36 Wall</button>
+              <button type="button" data-scale="64" aria-pressed="false">64 Mega</button>
+            </div>
+          </div>
         </div>
+
         <form id="launch-form" class="launch-form">
           <div class="input-wrap">
             <svg class="input-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
@@ -87,33 +99,31 @@
             <svg viewBox="0 0 16 16" fill="currentColor">
               <path d="M9.4 1.5 3.2 9.1h4.1l-.7 5.4 6.2-7.6H8.7l.7-5.4Z" />
             </svg>
-            <span id="btn-launch-label">Launch 16 Designers</span>
+            <span id="btn-launch-label">Launch 36 Designers</span>
           </button>
         </form>
       </section>
 
-      <!-- ── Speed Race vs. Legacy Cloud + Live 1 → 16 Fork Strip ────────── -->
-      <section class="telemetry-grid" aria-label="Speed comparison and live fork burst">
-        <!-- Speed Race Card -->
+      <!-- ── Speed Race vs. Legacy Cloud + Live 1 → 36/64 Fork Matrix ─────── -->
+      <section class="telemetry-grid" aria-label="Speed comparison and live Firecracker fork burst">
         <div class="b3-card race-card">
           <div class="race-head">
             <div class="race-head-left">
               <span class="race-title">Live Speed Race</span>
-              <span id="race-advantage-pill" class="b3-pill" data-tone="success">12× faster · 48× cheaper</span>
+              <span id="race-advantage-pill" class="b3-pill" data-tone="success">40× faster · 135× cheaper</span>
             </div>
-            <span id="race-subtitle" class="race-sub tabular-nums">16 simultaneous AI designers</span>
+            <span id="race-subtitle" class="race-sub tabular-nums">36 simultaneous AI designers</span>
           </div>
 
           <div class="race-lanes">
-            <!-- B3IQ Lane -->
             <div class="race-lane">
               <div class="lane-meta">
-                <span class="lane-name lane-name-b3">
+                <span class="lane-name">
                   <span class="lane-dot lane-dot-b3"></span>
                   B3IQ Unified
                 </span>
                 <span id="b3-race-readout" class="lane-readout lane-readout-b3 tabular-nums">
-                  16 isolated computers · ready · 1 platform
+                  36 isolated computers · ready · 1 platform
                 </span>
               </div>
               <div class="lane-track">
@@ -121,15 +131,14 @@
               </div>
             </div>
 
-            <!-- Legacy Cloud Lane -->
             <div class="race-lane">
               <div class="lane-meta">
-                <span class="lane-name lane-name-legacy">
+                <span class="lane-name">
                   <span class="lane-dot lane-dot-legacy"></span>
                   Legacy Cloud <span class="lane-vendors">(AWS/Railway + E2B + OpenAI + Firecrawl)</span>
                 </span>
                 <span id="legacy-race-readout" class="lane-readout tabular-nums">
-                  ~95s est · $0.45 · 4 vendors
+                  ~3.5 min est · $0.95 · 4 vendors
                 </span>
               </div>
               <div class="lane-track">
@@ -139,17 +148,16 @@
           </div>
         </div>
 
-        <!-- 1 -> 16 Fork Burst Card -->
         <div class="b3-card burst-card">
           <div class="burst-head">
             <div class="burst-title-row">
-              <span id="burst-title" class="race-title">1 → 16 Fork Burst</span>
-              <span id="burst-fork-pill" class="b3-pill" data-tone="brand">2×8 COW Fork</span>
+              <span id="burst-title" class="race-title">1 → 36 Fork Burst</span>
+              <span id="burst-fork-pill" class="b3-pill" data-tone="brand">4×9 COW Waves</span>
             </div>
-            <span id="burst-vm-pill" class="b3-pill" data-tone="quiet">17 MicroVMs</span>
+            <span id="burst-vm-pill" class="b3-pill" data-tone="quiet">37 MicroVMs</span>
           </div>
 
-          <div id="burst-nodes" class="burst-nodes" aria-label="16 live designer agents"></div>
+          <div id="burst-nodes" class="burst-nodes" data-scale="36" aria-label="Live Firecracker designer agents"></div>
 
           <div class="burst-footer">
             <div class="burst-kpis tabular-nums">
@@ -164,29 +172,33 @@
         </div>
       </section>
 
-      <!-- ── 4×4 Live Wall of 16 Working Websites ────────────────────────── -->
+      <!-- ── 6×6 Cinema Wall / 8×8 Mega Wall of Live Working Websites ─────── -->
       <section class="wall-section" aria-label="Live Website Designs">
         <div class="wall-header">
           <div class="wall-header-left">
             <h1 id="wall-title" class="wall-title">stripe.com</h1>
             <span id="wall-scrape-pill" class="b3-pill" data-tone="quiet" hidden>Live Scraped</span>
-            <span id="wall-progress-pill" class="b3-pill tabular-nums" data-tone="brand">0 / 16 ready</span>
+            <span id="wall-progress-pill" class="b3-pill tabular-nums" data-tone="brand">0 / 36 ready</span>
           </div>
 
           <div class="wall-header-right">
             <div id="view-tabs" class="b3-seg" role="tablist" hidden>
               <button id="tab-original" type="button" role="tab" aria-selected="true" class="active">
-                16 Originals (4×4)
+                36 Originals
               </button>
               <button id="tab-forked" type="button" role="tab" aria-selected="false">
-                8 Forked Variations (4×2)
+                16 Forked Variations
               </button>
             </div>
-            <span class="wall-hint">Click any website to inspect or fork ×8</span>
+            <div id="density-toggle" class="b3-seg" role="group" aria-label="Grid layout">
+              <button id="btn-density-cinema" type="button" class="active" aria-pressed="true">Cinema Wall</button>
+              <button id="btn-density-detail" type="button" aria-pressed="false">4-Col Detail</button>
+            </div>
+            <span class="wall-hint">Click any site to inspect or fork ×16</span>
           </div>
         </div>
 
-        <div id="design-grid" class="design-grid" data-cols="4"></div>
+        <div id="design-grid" class="design-grid" data-cols="6"></div>
       </section>
 
       <!-- ── Optional Expandable Infrastructure Proof Drawer ─────────────── -->
@@ -197,7 +209,7 @@
               <path d="M6 3.5 10.5 8 6 12.5" />
             </svg>
             <span class="infra-title">Infrastructure Proof</span>
-            <span class="infra-sub">Real Firecracker VM IDs, COW fork server-timing, SHA-256 verification & token metering</span>
+            <span class="infra-sub">Real Firecracker VM IDs, pipelined COW fork server-timing, SHA-256 verification & token metering</span>
           </div>
           <div class="infra-badges">
             <span id="infra-mode-pill" class="b3-pill" data-tone="brand">Live COW Fork</span>
@@ -214,7 +226,7 @@
               <div id="infra-parent-ms" class="b3-footnote">Boot & seed latency</div>
             </div>
             <div>
-              <div class="b3-label">Parallel 2×8 COW Fork</div>
+              <div class="b3-label">Pipelined COW Waves</div>
               <div id="infra-fork-ms" class="infra-val tabular-nums">—</div>
               <div id="infra-fork-phases" class="b3-footnote">Server-Timing phases</div>
             </div>
@@ -256,7 +268,7 @@
     </main>
   </div>
 
-  <!-- ── Full-Screen Live Preview Modal + Fork This Winner → 8 Variations ── -->
+  <!-- ── Full-Screen Live Preview Modal + Fork This Winner → 16 Variations ── -->
   <div id="preview-modal" class="modal-backdrop" hidden aria-modal="true" role="dialog">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -297,7 +309,7 @@
               <circle cx="8" cy="12.5" r="1.7" />
               <path d="M4.5 5.2v1.6c0 1.4 3.5 1.4 3.5 3v1M11.5 5.2v1.6c0 1.4-3.5 1.4-3.5 3" />
             </svg>
-            <span id="fork-winner-label">Fork This Winner → 8 Variations</span>
+            <span id="fork-winner-label">Fork This Winner → 16 Variations</span>
           </button>
           <button id="btn-modal-close" class="b3-btn b3-btn-quiet" data-size="sm" data-icon aria-label="Close preview" type="button">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">

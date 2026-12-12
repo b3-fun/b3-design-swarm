@@ -1,9 +1,10 @@
-// Design Swarm Studio — Client Controller
-// Streams 16 live Firecracker microVM designers onto a crisp 4×4 live <iframe> wall,
-// drives the Speed Race vs. Legacy Cloud visualizer, and powers Fork Winner → 8 Variations.
+// Design Swarm Studio v2 — 36-Site 6×6 Cinema Wall, 64-Site 8×8 Mega Wall & 16-Way Fork Winner
+// Streams 16 / 36 / 64 live Firecracker microVM designers onto a scaled <iframe> mosaic.
 
 const state = {
   meta: null,
+  selectedScale: 36, // 16 | 36 | 64
+  densityMode: "cinema", // "cinema" | "detail"
   originalRun: null,
   forkedRun: null,
   activeView: "original", // "original" | "forked"
@@ -12,7 +13,6 @@ const state = {
   timerHandle: null,
   runStartedPerf: 0,
   modalAgentIndex: null,
-  modalRunKind: "original",
   tileResizeObserver: null,
 };
 
@@ -27,6 +27,7 @@ const els = {
   iconSun: document.getElementById("icon-sun"),
 
   presetsList: document.getElementById("presets-list"),
+  scaleSelector: document.getElementById("scale-selector"),
   launchForm: document.getElementById("launch-form"),
   promptInput: document.getElementById("prompt-input"),
   btnLaunch: document.getElementById("btn-launch"),
@@ -54,6 +55,8 @@ const els = {
   viewTabs: document.getElementById("view-tabs"),
   tabOriginal: document.getElementById("tab-original"),
   tabForked: document.getElementById("tab-forked"),
+  btnDensityCinema: document.getElementById("btn-density-cinema"),
+  btnDensityDetail: document.getElementById("btn-density-detail"),
   designGrid: document.getElementById("design-grid"),
 
   infraDrawer: document.getElementById("infra-drawer"),
@@ -97,6 +100,18 @@ function getDisplayedRun() {
     : state.originalRun;
 }
 
+function resolveGridColumns(targetCount) {
+  if (state.densityMode === "detail") return 4;
+  if (targetCount >= 64) return 8;
+  if (targetCount >= 36) return 6;
+  return 4;
+}
+
+function getShortName(directionId, fallbackName) {
+  const found = state.meta?.directions?.find((d) => d.id === directionId);
+  return found?.short_name || fallbackName;
+}
+
 // ── Theme Toggle ──────────────────────────────────────────────────────────────
 function initTheme() {
   const saved = localStorage.getItem("b3-design-swarm-theme") || "light";
@@ -120,6 +135,33 @@ function applyTheme(theme) {
   }
 }
 
+// ── Scale & Density Selectors ─────────────────────────────────────────────────
+function setSelectedScale(scale) {
+  state.selectedScale = scale === 16 ? 16 : scale === 64 ? 64 : 36;
+  for (const btn of els.scaleSelector.querySelectorAll("button")) {
+    const active = Number(btn.dataset.scale) === state.selectedScale;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  }
+  if (!els.btnLaunch.disabled) {
+    els.btnLaunchLabel.textContent = `Launch ${state.selectedScale} Designers`;
+  }
+}
+
+function setDensityMode(mode) {
+  state.densityMode = mode === "detail" ? "detail" : "cinema";
+  const isCinema = state.densityMode === "cinema";
+  els.btnDensityCinema.classList.toggle("active", isCinema);
+  els.btnDensityCinema.setAttribute("aria-pressed", String(isCinema));
+  els.btnDensityDetail.classList.toggle("active", !isCinema);
+  els.btnDensityDetail.setAttribute("aria-pressed", String(!isCinema));
+
+  const run = getDisplayedRun();
+  const cols = resolveGridColumns(run ? run.target_count : state.selectedScale);
+  els.designGrid.dataset.cols = String(cols);
+  requestAnimationFrame(rescaleAllVisibleFrames);
+}
+
 // ── Crisp iframe scaling via ResizeObserver (1200x750 -> card 16:10 box) ─────
 function initTileScaling() {
   state.tileResizeObserver = new ResizeObserver((entries) => {
@@ -129,8 +171,7 @@ function initTileScaling() {
       if (!frame) continue;
       const width = entry.contentRect.width;
       if (width > 0) {
-        const scale = width / 1200;
-        frame.style.transform = `scale(${scale})`;
+        frame.style.transform = `scale(${width / 1200})`;
       }
     }
   });
@@ -142,6 +183,15 @@ function observeTileViewport(vp) {
   const frame = vp.querySelector(".tile-iframe");
   if (frame && vp.clientWidth > 0) {
     frame.style.transform = `scale(${vp.clientWidth / 1200})`;
+  }
+}
+
+function rescaleAllVisibleFrames() {
+  for (const vp of els.designGrid.querySelectorAll(".tile-viewport")) {
+    const frame = vp.querySelector(".tile-iframe");
+    if (frame && vp.clientWidth > 0) {
+      frame.style.transform = `scale(${vp.clientWidth / 1200})`;
+    }
   }
 }
 
@@ -158,7 +208,7 @@ function renderPresets() {
     btn.addEventListener("click", () => {
       els.promptInput.value = preset.input;
       highlightActivePreset(preset.id);
-      void startNewRun(preset.input, preset.id);
+      void startNewRun(preset.input, preset.id, state.selectedScale);
     });
     els.presetsList.appendChild(btn);
   }
@@ -170,24 +220,28 @@ function highlightActivePreset(presetId) {
   }
 }
 
-// ── Render 4x4 (or 4x2) Wall & Fork Burst Nodes ──────────────────────────────
+// ── Main Render Orchestrator ──────────────────────────────────────────────────
 function renderFullView() {
   const run = getDisplayedRun();
   const hasForked = Boolean(state.forkedRun);
   els.viewTabs.hidden = !hasForked;
-  if (hasForked) {
+  if (hasForked && state.originalRun) {
     const isForkTab = state.activeView === "forked";
     els.tabOriginal.classList.toggle("active", !isForkTab);
     els.tabOriginal.setAttribute("aria-selected", String(!isForkTab));
+    els.tabOriginal.textContent = `${state.originalRun.target_count} Originals`;
     els.tabForked.classList.toggle("active", isForkTab);
     els.tabForked.setAttribute("aria-selected", String(isForkTab));
-    els.tabForked.textContent = `8 Forked Variations (${state.forkedRun.completed_count}/8)`;
+    els.tabForked.textContent = `16 Forked Variations (${state.forkedRun.completed_count}/16)`;
   }
 
   if (!run) {
     renderIdleCatalog();
     return;
   }
+
+  const cols = resolveGridColumns(run.target_count);
+  els.designGrid.dataset.cols = String(cols);
 
   els.wallTitle.textContent = run.display_title;
   if (run.scrape && run.scrape.status_code > 0) {
@@ -209,20 +263,24 @@ function renderFullView() {
 }
 
 function renderIdleCatalog() {
-  const directions = state.meta?.directions || [];
-  els.wallTitle.textContent = "Ready — pick a website or enter any startup pitch";
-  els.wallProgressPill.textContent = "16 art directions standing by";
+  const count = state.selectedScale;
+  const directions = (state.meta?.directions || []).slice(0, count);
+  els.designGrid.dataset.cols = String(resolveGridColumns(count));
+  els.wallTitle.textContent = `Ready — pick a website to launch ${count} live AI designers`;
+  els.wallProgressPill.textContent = `${count} art directions standing by`;
   els.wallProgressPill.dataset.tone = "quiet";
   els.wallScrapePill.hidden = true;
+
+  els.burstNodes.dataset.scale = String(count);
   els.burstNodes.innerHTML = "";
-  for (let i = 0; i < 16; i += 1) {
+  for (let i = 0; i < count; i += 1) {
     const dot = document.createElement("button");
     dot.type = "button";
     dot.className = "burst-node";
     dot.textContent = String(i + 1).padStart(2, "0");
     dot.dataset.state = "queued";
     dot.addEventListener("click", () => {
-      void startNewRun(els.promptInput.value.trim() || "stripe.com");
+      void startNewRun(els.promptInput.value.trim() || "stripe.com", null, state.selectedScale);
     });
     els.burstNodes.appendChild(dot);
   }
@@ -239,25 +297,19 @@ function renderIdleCatalog() {
             <span class="skel-idx">${String(dir.index + 1).padStart(2, "0")}</span>
             <span class="b3-pill" data-tone="quiet">${escapeHtml(dir.category)}</span>
           </div>
-          <div class="skel-center">
-            <div class="skel-dir">${escapeHtml(dir.name)}</div>
-            <div style="font-size:11.5px;color:var(--app-stext);line-height:1.4">${escapeHtml(dir.brief)}</div>
-          </div>
-          <div class="skel-bottom">
-            <span>Firecracker MicroVM</span>
-            <span class="mono">512 MiB</span>
-          </div>
+          <div class="skel-dir">${escapeHtml(dir.name)}</div>
+          <div class="skel-bottom"><span>MicroVM</span><span class="mono">512 MiB</span></div>
         </div>
       </div>
       <div class="tile-footer">
         <div class="tile-footer-left">
           <span class="tile-num">${String(dir.index + 1).padStart(2, "0")}</span>
-          <span class="tile-name">${escapeHtml(dir.name)}</span>
+          <span class="tile-name">${escapeHtml(dir.short_name || dir.name)}</span>
         </div>
         <span class="tile-time">Ready</span>
       </div>`;
     card.addEventListener("click", () => {
-      void startNewRun(els.promptInput.value.trim() || "stripe.com");
+      void startNewRun(els.promptInput.value.trim() || "stripe.com", null, state.selectedScale);
     });
     els.designGrid.appendChild(card);
   }
@@ -265,17 +317,18 @@ function renderIdleCatalog() {
 
 function renderBurstStrip(run) {
   const target = run.target_count;
+  const waveCount = run.fork_batches?.length || (target === 64 ? 8 : target === 36 ? 4 : 2);
+  const waveSize = target === 36 ? 9 : 8;
+
   els.burstTitle.textContent =
-    run.kind === "fork8" ? "Winner → 8 COW Fork" : "1 → 16 Fork Burst";
+    run.kind === "fork16" ? "Winner → 16 COW Fork" : `1 → ${target} Fork Burst`;
   els.burstForkPill.textContent =
     run.fork_ms !== null
-      ? `${run.kind === "fork8" ? "1×8" : "2×8"} Fork · ${Math.round(run.fork_ms)}ms`
-      : run.kind === "fork8"
-        ? "1×8 COW Fork"
-        : "2×8 COW Fork";
+      ? `${waveCount}×${waveSize} Waves · ${Math.round(run.fork_ms)}ms avg`
+      : `${waveCount}×${waveSize} COW Waves`;
   els.burstVmPill.textContent = `${run.vms_spawned || target + 1} Firecracker VMs`;
 
-  els.burstNodes.style.gridTemplateColumns = `repeat(${target === 8 ? 8 : 8}, minmax(0, 1fr))`;
+  els.burstNodes.dataset.scale = String(target >= 64 ? 64 : target >= 36 ? 36 : 16);
   els.burstNodes.innerHTML = "";
 
   for (const agt of run.agents) {
@@ -312,7 +365,10 @@ function renderBurstStrip(run) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "pick-jump-btn";
-      btn.textContent = `#${rankIdx + 1} ${agt.mutation_label || agt.direction_name.split(" ")[0]}`;
+      const short = agt.mutation_label
+        ? agt.mutation_label.split(" ")[0]
+        : getShortName(agt.direction_id, agt.direction_name).split(" ")[0];
+      btn.textContent = `#${rankIdx + 1} ${short}`;
       btn.addEventListener("click", () => openPreviewModal(idx));
       els.topPicksBar.appendChild(btn);
     });
@@ -321,20 +377,26 @@ function renderBurstStrip(run) {
   }
 }
 
+function formatLegacyEstDuration(seconds) {
+  if (seconds >= 120) return `~${(seconds / 60).toFixed(1)} min est`;
+  return `~${seconds}s est`;
+}
+
 function renderSpeedRace(run, liveElapsedMs = null) {
   const isRunning = run.status === "booting" || run.status === "forking" || run.status === "running";
   const elapsedMs = isRunning
     ? (liveElapsedMs ?? Math.max(100, performance.now() - state.runStartedPerf))
     : (run.total_ms ?? 0);
   const elapsedSec = elapsedMs / 1000;
-  const legacyTargetS = run.legacy_est_s || (run.kind === "fork8" ? 52 : 95);
-  const legacyCost = run.legacy_est_cost_usd || (run.kind === "fork8" ? 0.24 : 0.45);
   const count = run.target_count;
+  const legacyTargetS = run.legacy_est_s || (count >= 64 ? 380 : count >= 36 ? 210 : 95);
+  const legacyCost = run.legacy_est_cost_usd || (count >= 64 ? 1.65 : count >= 36 ? 0.95 : 0.45);
+  const legacyDurText = formatLegacyEstDuration(legacyTargetS);
 
   els.raceSubtitle.textContent =
-    run.kind === "fork8"
-      ? `8 COW-forked mutations · 1 winning microVM`
-      : `16 isolated computers designing simultaneously`;
+    run.kind === "fork16"
+      ? `16 COW-forked mutations · 1 winning microVM`
+      : `${count} isolated computers designing simultaneously`;
 
   if (isRunning) {
     const b3Pct = Math.max(8, Math.min(96, Math.round((run.completed_count / count) * 90 + 8)));
@@ -343,34 +405,31 @@ function renderSpeedRace(run, liveElapsedMs = null) {
     const phaseText =
       run.status === "booting"
         ? "Booting parent VM & scraping"
-        : run.status === "forking"
-          ? "COW forking 16 microVMs"
-          : `${run.completed_count}/${count} live websites ready`;
+        : `${run.completed_count}/${count} live websites ready`;
     els.b3RaceReadout.textContent = `${count} isolated computers · ${elapsedSec.toFixed(1)}s · ${phaseText}`;
 
-    const legacyPct = Math.min(28, Math.max(4, (elapsedSec / legacyTargetS) * 100));
-    const provIdx = Math.min(count, Math.max(1, Math.floor(elapsedSec / 3.4) + 1));
+    const legacyPct = Math.min(20, Math.max(3, (elapsedSec / legacyTargetS) * 100));
+    const provIdx = Math.min(count, Math.max(1, Math.floor(elapsedSec / 2.8) + 1));
     els.legacyRaceBar.style.width = `${legacyPct}%`;
-    els.legacyRaceReadout.textContent = `Provisioning container ${provIdx} of ${count}… ~${legacyTargetS}s est · $${legacyCost.toFixed(2)} · 4 vendors`;
-    els.raceAdvantagePill.textContent = "Live race running…";
+    els.legacyRaceReadout.textContent = `Booting VM ${provIdx} of ${count}… ${legacyDurText} · $${legacyCost.toFixed(2)} · 4 vendors`;
+    els.raceAdvantagePill.textContent = `Streaming ${run.completed_count}/${count} live…`;
     els.raceAdvantagePill.dataset.tone = "brand";
     els.kpiClock.textContent = `${elapsedSec.toFixed(1)}s`;
     return;
   }
 
-  // Completed state — show crystal-clear proportional comparison
-  const safeCost = Math.max(0.001, run.cost_usd || 0.009);
-  const speedMult = elapsedSec > 0 ? Math.max(2, Math.round(legacyTargetS / elapsedSec)) : 12;
+  const safeCost = Math.max(0.001, run.cost_usd || 0.007);
+  const speedMult = elapsedSec > 0 ? Math.max(2, Math.round(legacyTargetS / elapsedSec)) : 40;
   const costMult = Math.max(2, Math.round(legacyCost / safeCost));
 
   els.b3RaceBar.style.width = "100%";
   els.b3RaceBar.classList.add("is-done");
   els.b3RaceReadout.textContent = `${count} isolated computers · ${elapsedSec.toFixed(1)}s · ${formatUsd(run.cost_usd)} · 1 platform`;
 
-  const legacyProgressAtFinish = Math.max(8, Math.min(24, Math.round((elapsedSec / legacyTargetS) * 100)));
-  els.legacyRaceBar.style.width = `${legacyProgressAtFinish}%`;
-  const provAtFinish = Math.min(count, Math.max(2, Math.floor(elapsedSec / 2.2)));
-  els.legacyRaceReadout.textContent = `Still provisioning container ${provAtFinish} of ${count} (~${legacyTargetS}s est · $${legacyCost.toFixed(2)} · 4 vendors)`;
+  const legacyPctAtFinish = Math.max(5, Math.min(18, Math.round((elapsedSec / legacyTargetS) * 100)));
+  els.legacyRaceBar.style.width = `${legacyPctAtFinish}%`;
+  const provAtFinish = Math.min(count, Math.max(2, Math.floor(elapsedSec / 1.9)));
+  els.legacyRaceReadout.textContent = `Still booting VM ${provAtFinish} of ${count} (${legacyDurText} · $${legacyCost.toFixed(2)} · 4 vendors)`;
 
   els.raceAdvantagePill.textContent = `${speedMult}× faster · ${costMult}× cheaper`;
   els.raceAdvantagePill.dataset.tone = "success";
@@ -381,17 +440,18 @@ function renderWallCards(run) {
   els.wallProgressPill.dataset.tone =
     run.status === "completed" ? "success" : run.status === "failed" ? "error" : "brand";
 
-  // Rebuild grid only if run id changed or card count differs
   if (
     els.designGrid.dataset.runId !== run.id ||
     els.designGrid.children.length !== run.agents.length
   ) {
     els.designGrid.dataset.runId = run.id;
     els.designGrid.innerHTML = "";
+    const frag = document.createDocumentFragment();
     for (const agt of run.agents) {
-      const card = buildDesignCardElement(run, agt);
-      els.designGrid.appendChild(card);
+      frag.appendChild(buildDesignCardElement(run, agt));
     }
+    els.designGrid.appendChild(frag);
+    requestAnimationFrame(rescaleAllVisibleFrames);
     return;
   }
 
@@ -409,34 +469,36 @@ function buildDesignCardElement(run, agt) {
   card.dataset.topPick = agt.is_top_pick ? "true" : "false";
 
   const numStr = String(agt.agent_index + 1).padStart(2, "0");
-  const titleLabel = agt.mutation_label || agt.direction_name;
+  const fullLabel = agt.mutation_label || agt.direction_name;
+  const compactLabel =
+    run.target_count >= 36 && !agt.mutation_label
+      ? getShortName(agt.direction_id, agt.direction_name)
+      : fullLabel;
 
   card.innerHTML = `
     <div class="tile-viewport">
-      <iframe class="tile-iframe" sandbox="allow-scripts" loading="eager" title="${escapeHtml(titleLabel)}" hidden></iframe>
+      <iframe class="tile-iframe" sandbox="allow-scripts" loading="eager" title="${escapeHtml(fullLabel)}" hidden></iframe>
       <div class="tile-skeleton">
         <div class="skel-top">
           <span class="skel-idx">${numStr}</span>
           <span class="b3-pill skel-phase" data-tone="quiet">${statusLabel(agt.status)}</span>
         </div>
-        <div class="skel-center">
-          <div class="skel-dir">${escapeHtml(titleLabel)}</div>
-          <div class="skel-bars"><div class="skel-bar w80"></div><div class="skel-bar w55"></div></div>
-        </div>
+        <div class="skel-dir">${escapeHtml(compactLabel)}</div>
+        <div class="skel-bars"><div class="skel-bar w80"></div><div class="skel-bar w55"></div></div>
         <div class="skel-bottom">
-          <span class="skel-vm mono">${agt.sandbox_id ? agt.sandbox_id.slice(0, 14) + "…" : "Queued VM"}</span>
-          <span class="skel-cat">${escapeHtml(agt.direction_category)}</span>
+          <span class="skel-vm mono">${agt.sandbox_id ? agt.sandbox_id.slice(0, 11) + "…" : "Queued"}</span>
+          <span>${escapeHtml(agt.direction_category)}</span>
         </div>
       </div>
       <div class="tile-hover-bar">
-        <button type="button" class="tile-hover-chip tile-hover-chip-open">Inspect Live</button>
-        <button type="button" class="tile-hover-chip tile-hover-chip-fork">Fork ×8</button>
+        <button type="button" class="tile-hover-chip tile-hover-chip-open">Inspect</button>
+        <button type="button" class="tile-hover-chip tile-hover-chip-fork">Fork ×16</button>
       </div>
     </div>
     <div class="tile-footer">
-      <div class="tile-footer-left">
+      <div class="tile-footer-left" title="${escapeHtml(fullLabel)}">
         <span class="tile-num">${numStr}</span>
-        <span class="tile-name">${escapeHtml(titleLabel)}</span>
+        <span class="tile-name">${escapeHtml(compactLabel)}</span>
       </div>
       <div class="tile-footer-right">
         <span class="tile-pick-pill" hidden></span>
@@ -492,7 +554,7 @@ function updateDesignCardElement(run, agt, animateReveal = false) {
             : "quiet";
   }
   if (vmEl && agt.sandbox_id) {
-    vmEl.textContent = `${agt.sandbox_id.slice(0, 14)}…`;
+    vmEl.textContent = `${agt.sandbox_id.slice(0, 11)}…`;
   }
   if (timeEl) {
     timeEl.textContent = agt.total_ms ? `${(agt.total_ms / 1000).toFixed(1)}s` : statusLabel(agt.status);
@@ -528,7 +590,7 @@ function updatePickBadge(card, agt) {
   if (!badge) return;
   if (agt.is_top_pick && agt.rank) {
     badge.hidden = false;
-    badge.textContent = agt.rank === 1 ? "★ #1 Pick" : `#${agt.rank}`;
+    badge.textContent = agt.rank === 1 ? "★ #1" : `#${agt.rank}`;
   } else {
     badge.hidden = true;
   }
@@ -539,9 +601,7 @@ function renderInfraProof(run) {
   els.infraModePill.textContent =
     run.mode === "demo"
       ? "Offline Demo Mode"
-      : run.execution_mode === "cow_fork"
-        ? `Live COW Fork · ${run.vms_spawned} VMs`
-        : `Live MicroVMs · ${run.vms_spawned} VMs`;
+      : `Live COW Fork · ${run.vms_spawned} VMs`;
   els.infraModePill.dataset.tone = run.mode === "live" ? "success" : "warning";
   els.infraModelPill.textContent = `${run.model} · 0 keys`;
 
@@ -551,15 +611,16 @@ function renderInfraProof(run) {
       ? `Boot ${Math.round(run.boot_ms)}ms · Seed ${Math.round(run.seed_ms || 0)}ms`
       : "Warm snapshot parent";
 
+  const batches = run.fork_batches || [];
   els.infraForkMs.textContent =
-    run.fork_ms !== null ? `${Math.round(run.fork_ms)} ms` : "—";
-  const firstBatchPhases = run.fork_batches?.[0]?.server_timing || [];
+    run.fork_ms !== null
+      ? `${Math.round(run.fork_ms)} ms avg (${batches.length} waves)`
+      : "—";
+  const firstPhases = batches[0]?.server_timing || [];
   els.infraForkPhases.textContent =
-    firstBatchPhases.length > 0
-      ? firstBatchPhases.map((p) => `${p.name}=${p.dur_ms}ms`).join(" · ")
-      : run.fork_batches?.length
-        ? `${run.fork_batches.length} parallel batch(es) of 8 VMs`
-        : "Server-Timing phases";
+    firstPhases.length > 0
+      ? `Wave 1: ${firstPhases.map((p) => `${p.name}=${p.dur_ms}ms`).join(" · ")}`
+      : `${batches.length} pipelined COW waves (≤19 concurrent VMs)`;
 
   if (run.scrape && run.scrape.status_code > 0) {
     els.infraScrapeVal.textContent = `HTTP ${run.scrape.status_code} · ${Math.round(run.scrape.latency_ms)}ms`;
@@ -603,18 +664,18 @@ function renderInfraProof(run) {
 }
 
 // ── Launch & SSE Live Streaming ───────────────────────────────────────────────
-async function startNewRun(input, presetId = null) {
+async function startNewRun(input, presetId = null, count = state.selectedScale) {
   const trimmed = input.trim();
   if (!trimmed) return;
 
   stopActiveStream();
-  setBusyUi(true, "Launching 17 VMs…");
+  setBusyUi(true, `Launching ${count + 1} VMs…`);
 
   try {
     const res = await fetch("/api/runs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: trimmed, preset_id: presetId }),
+      body: JSON.stringify({ input: trimmed, preset_id: presetId, count }),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: "Launch failed" }));
@@ -636,7 +697,7 @@ async function startNewRun(input, presetId = null) {
 async function launchForkFromTile(parentRunId, agentIndex) {
   closePreviewModal();
   stopActiveStream();
-  setBusyUi(true, "Forking ×8 VMs…");
+  setBusyUi(true, "Forking ×16 VMs…");
 
   try {
     const res = await fetch(`/api/runs/${encodeURIComponent(parentRunId)}/fork-winner`, {
@@ -671,7 +732,10 @@ function attachRunStream(runId, slot) {
       state.timerHandle = null;
       return;
     }
-    if ((slot === "forked" && state.activeView === "forked") || (slot === "original" && state.activeView === "original")) {
+    if (
+      (slot === "forked" && state.activeView === "forked") ||
+      (slot === "original" && state.activeView === "original")
+    ) {
       renderSpeedRace(run, performance.now() - state.runStartedPerf);
     }
   }, 100);
@@ -699,49 +763,53 @@ function attachRunStream(runId, slot) {
     if (!run) return;
     run.scrape = data.payload.scrape;
     run.scrape_ms = data.payload.scrape_ms;
-    if (getDisplayedRun()?.id === run.id) {
-      renderFullView();
-    }
+    if (getDisplayedRun()?.id === run.id) renderFullView();
   });
 
   es.addEventListener("parent_booted", (ev) => {
     const data = JSON.parse(ev.data);
     const run = getSlotRun();
     if (!run) return;
-    run.status = "forking";
+    run.status = "running";
     run.parent_sandbox_id = data.payload.parent_sandbox_id;
     run.boot_ms = data.payload.boot_ms;
     run.seed_ms = data.payload.seed_ms;
     run.vms_spawned = 1;
     setLiveStatus("warning", `Parent VM booted · forking ${run.target_count} VMs…`);
-    if (getDisplayedRun()?.id === run.id) {
-      renderBurstStrip(run);
-      renderInfraProof(run);
-    }
+    if (getDisplayedRun()?.id === run.id) renderBurstStrip(run);
   });
 
-  es.addEventListener("fork_complete", (ev) => {
+  es.addEventListener("fork_wave", (ev) => {
     const data = JSON.parse(ev.data);
     const run = getSlotRun();
     if (!run) return;
     run.status = "running";
-    run.execution_mode = data.payload.execution_mode;
-    run.fork_ms = data.payload.fork_ms;
-    run.fork_batches = data.payload.fork_batches || [];
+    if (data.payload.fork_ms) run.fork_ms = data.payload.fork_ms;
     run.vms_spawned = data.payload.vms_spawned;
+    if (data.payload.batch) {
+      run.fork_batches = run.fork_batches || [];
+      run.fork_batches[data.payload.wave_index] = data.payload.batch;
+    }
     const map = data.payload.sandbox_map || [];
     for (const item of map) {
       const agt = run.agents.find((a) => a.agent_index === item.agent_index);
       if (agt) {
         agt.sandbox_id = item.sandbox_id;
-        agt.status = "vm_booted";
+        agt.status = "designing";
       }
     }
-    setLiveStatus("live", `${run.vms_spawned} Firecracker VMs active · designing`);
+    setLiveStatus(
+      "live",
+      `Wave ${data.payload.wave_index + 1}/${data.payload.total_waves} · ${run.vms_spawned} VMs spawned`,
+    );
     if (getDisplayedRun()?.id === run.id) {
-      renderBurstStrip(run);
-      for (const agt of run.agents) updateDesignCardElement(run, agt, false);
-      renderInfraProof(run);
+      els.burstVmPill.textContent = `${run.vms_spawned} Firecracker VMs`;
+      for (const item of map) {
+        const node = els.burstNodes.querySelector(`[data-index="${item.agent_index}"]`);
+        if (node && node.dataset.state !== "ready") node.dataset.state = "designing";
+        const agt = run.agents.find((a) => a.agent_index === item.agent_index);
+        if (agt) updateDesignCardElement(run, agt, false);
+      }
     }
   });
 
@@ -753,10 +821,9 @@ function attachRunStream(runId, slot) {
     if (!agt) return;
     agt.status = data.payload.status;
     if (data.payload.sandbox_id) agt.sandbox_id = data.payload.sandbox_id;
-    if (typeof data.payload.infer_ms === "number") agt.infer_ms = data.payload.infer_ms;
     if (getDisplayedRun()?.id === run.id) {
       const node = els.burstNodes.querySelector(`[data-index="${agt.agent_index}"]`);
-      if (node) node.dataset.state = agt.status;
+      if (node && node.dataset.state !== "ready") node.dataset.state = agt.status;
       updateDesignCardElement(run, agt, false);
     }
   });
@@ -775,7 +842,7 @@ function attachRunStream(runId, slot) {
       if (node) node.dataset.state = "ready";
       els.wallProgressPill.textContent = `${run.completed_count} / ${run.target_count} ready`;
       if (slot === "forked") {
-        els.tabForked.textContent = `8 Forked Variations (${run.completed_count}/8)`;
+        els.tabForked.textContent = `16 Forked Variations (${run.completed_count}/16)`;
       }
       updateDesignCardElement(run, updated, true);
       renderSpeedRace(run, performance.now() - state.runStartedPerf);
@@ -825,9 +892,11 @@ function stopActiveStream() {
   }
 }
 
-function setBusyUi(busy, label = "Launch 16 Designers") {
+function setBusyUi(busy, label = null) {
   els.btnLaunch.disabled = busy;
-  els.btnLaunchLabel.textContent = busy ? label : "Launch 16 Designers";
+  els.btnLaunchLabel.textContent = busy
+    ? label || `Launching ${state.selectedScale + 1} VMs…`
+    : `Launch ${state.selectedScale} Designers`;
 }
 
 function setLiveStatus(tone, text) {
@@ -843,7 +912,6 @@ function openPreviewModal(agentIndex) {
   if (!agt || !agt.html) return;
 
   state.modalAgentIndex = agentIndex;
-  state.modalRunKind = state.activeView;
 
   els.modalIndexBadge.textContent = `#${String(agt.agent_index + 1).padStart(2, "0")}`;
   els.modalDirectionName.textContent = agt.mutation_label
@@ -902,13 +970,13 @@ async function refreshHistoryList() {
     els.historyCount.textContent = String(state.runsHistory.length);
     renderHistoryModalList();
   } catch {
-    // ignore transient network errors
+    // ignore
   }
 }
 
 function renderHistoryModalList() {
   if (state.runsHistory.length === 0) {
-    els.historyList.innerHTML = `<div class="b3-well">No saved runs yet. Launch a 16-designer swarm above!</div>`;
+    els.historyList.innerHTML = `<div class="b3-well">No saved runs yet. Launch a 36 or 64-designer swarm above!</div>`;
     return;
   }
   els.historyList.innerHTML = "";
@@ -917,12 +985,20 @@ function renderHistoryModalList() {
     btn.type = "button";
     btn.className = "history-item";
     const sec = item.total_ms ? `${(item.total_ms / 1000).toFixed(1)}s` : item.status;
+    const kindLabel =
+      item.kind === "fork16"
+        ? "×16 Fork"
+        : item.target_count >= 64
+          ? "64× Mega"
+          : item.target_count >= 36
+            ? "36× Wall"
+            : "16× Swarm";
     btn.innerHTML = `
       <div>
         <div class="history-item-title">${escapeHtml(item.display_title)}</div>
         <div class="history-item-meta tabular-nums">${item.completed_count}/${item.target_count} designs · ${sec} · ${formatUsd(item.cost_usd)} · ${item.vms_cleaned}/${item.vms_spawned} VMs</div>
       </div>
-      <span class="b3-pill" data-tone="${item.status === "completed" ? "success" : "quiet"}">${item.kind === "fork8" ? "×8 Fork" : "16× Swarm"}</span>
+      <span class="b3-pill" data-tone="${item.status === "completed" ? "success" : "quiet"}">${kindLabel}</span>
     `;
     btn.addEventListener("click", () => {
       els.historyModal.hidden = true;
@@ -938,7 +1014,7 @@ async function loadPersistedRun(runId) {
     const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
     if (!res.ok) return;
     const { run } = await res.json();
-    if (run.kind === "fork8") {
+    if (run.kind === "fork16") {
       state.forkedRun = run;
       state.activeView = "forked";
       if (run.parent_run_id && state.originalRun?.id !== run.parent_run_id) {
@@ -954,6 +1030,9 @@ async function loadPersistedRun(runId) {
       state.activeView = "original";
       els.promptInput.value = run.input;
       highlightActivePreset(run.preset_id);
+      if (run.target_count === 16 || run.target_count === 36 || run.target_count === 64) {
+        setSelectedScale(run.target_count);
+      }
     }
     const sec = run.total_ms ? `${(run.total_ms / 1000).toFixed(1)}s` : run.status;
     setLiveStatus("live", `Loaded · ${run.completed_count}/${run.target_count} in ${sec}`);
@@ -969,7 +1048,7 @@ function statusLabel(status) {
     case "queued":
       return "Queued";
     case "vm_booted":
-      return "VM Booted";
+      return "Booted";
     case "designing":
       return "Designing";
     case "verifying":
@@ -1001,12 +1080,23 @@ function escapeHtml(str) {
 
 // ── Event Wiring & Bootstrap ──────────────────────────────────────────────────
 function bindEvents() {
+  for (const btn of els.scaleSelector.querySelectorAll("button")) {
+    btn.addEventListener("click", () => {
+      const next = Number(btn.dataset.scale);
+      setSelectedScale(next);
+      if (!getDisplayedRun()) renderIdleCatalog();
+    });
+  }
+
+  els.btnDensityCinema.addEventListener("click", () => setDensityMode("cinema"));
+  els.btnDensityDetail.addEventListener("click", () => setDensityMode("detail"));
+
   els.launchForm.addEventListener("submit", (e) => {
     e.preventDefault();
     const val = els.promptInput.value.trim();
     if (!val) return;
     highlightActivePreset(null);
-    void startNewRun(val, null);
+    void startNewRun(val, null, state.selectedScale);
   });
 
   els.tabOriginal.addEventListener("click", () => {
@@ -1083,6 +1173,7 @@ async function boot() {
   initTheme();
   initTileScaling();
   bindEvents();
+  setSelectedScale(36);
 
   const [metaRes, runsRes] = await Promise.all([
     fetch("/api/meta"),
@@ -1098,12 +1189,13 @@ async function boot() {
     els.historyCount.textContent = String(state.runsHistory.length);
     renderHistoryModalList();
 
-    // Auto-load the latest completed 16-agent run so visitors see live magic immediately
-    const latestCompleted =
-      state.runsHistory.find((r) => r.kind === "swarm16" && r.status === "completed") ||
+    // Auto-load the latest completed 36-site Cinema Wall (or 64 Mega / 16 fallback)
+    const latestWall =
+      state.runsHistory.find((r) => r.kind === "swarm36" && r.status === "completed") ||
+      state.runsHistory.find((r) => r.kind === "swarm64" && r.status === "completed") ||
       state.runsHistory.find((r) => r.status === "completed");
-    if (latestCompleted) {
-      await loadPersistedRun(latestCompleted.id);
+    if (latestWall) {
+      await loadPersistedRun(latestWall.id);
       return;
     }
   }

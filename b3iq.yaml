@@ -1,6 +1,6 @@
 version: 1
 name: design-swarm
-description: Design Swarm — 16 live AI designers redesign any website or startup pitch in ~8 seconds across 17 isolated Firecracker microVMs (1 parent + 2x8 COW forks), live Vision scrape, and co-located zero-key B3IQ inference.
+description: Design Swarm — 36 (6x6 Cinema Wall) or 64 (8x8 Mega Wall) live AI designers redesign any website or startup pitch in ~5-9 seconds across pipelined Firecracker COW microVMs, live Vision scrape, and co-located zero-key B3IQ inference.
 
 infer:
   models:
