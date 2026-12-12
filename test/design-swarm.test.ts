@@ -3,6 +3,8 @@ import test from "node:test";
 import { createApp } from "../src/app.ts";
 import { B3IQError, HttpB3IQClient, estimateRunCostUsd, parseServerTiming } from "../src/b3iq.ts";
 import {
+  buildAgentMessages,
+  buildMutationMessages,
   buildDefaultSpec,
   compileDesignHtml,
   parseAndSanitizeSpec,
@@ -671,6 +673,10 @@ test("length-limited copy keeps complete fields and treats nested or unfinished 
   }).slice(0, -1);
   const raw = prefix + ',"features":[["Clay","Incomplete","cut';
   const recovered = parse(raw);
+  assert.equal(parse("```json\n" + raw).headline, headline);
+  assert.equal(parse("```json\n" + raw).copy_truncated, true);
+  assert.equal(parse("```json\n" + prefix + "}\n```").copy_truncated, undefined);
+  assert.equal(parse("An example: ```json\n" + raw).headline_source, "template");
   assert.equal(recovered.headline, headline);
   assert.equal(recovered.headline_source, "response");
   assert.equal(recovered.copy_truncated, true);
@@ -810,4 +816,48 @@ test("edits branch from examples, retain selected copy and stay scoped to the ne
     assert.equal(next.vms_spawned,next.vms_cleaned);
     assert.equal(db.getRun(run!.id)?.agents[0].spec?.revisions?.length,1);
   } finally { db.close(); }
+});
+
+test("copy prompts separate the product and edits from internal artwork and variation instructions", () => {
+  const ctx = {
+    input: "Pocket Atlas: illustrated city walks for families", inputKind: "pitch" as const,
+    brandName: "Pocket Atlas", displayTitle: "Pocket Atlas", scrape: null, fallbackExcerpt: "",
+  };
+  const direction = {...ART_DIRECTIONS[0], name: "Quartz Investments", brief: "High-rise marble towers"};
+  const recipe = {...MUTATION_RECIPES[2], instruction: "Sell more hedge funds"};
+  const source = buildDefaultSpec(direction, ctx);
+  const edit = 'Change CTA to "Find a walk".';
+  const initial = JSON.stringify(buildAgentMessages(direction, ctx));
+  const fork = JSON.stringify(buildMutationMessages(source, direction, recipe, {...ctx, revision: edit}));
+  for (const text of [initial, fork]) {
+    assert.doesNotMatch(text, /Quartz Investments|marble towers|hedge funds/);
+    assert.ok(text.includes(ctx.input));
+  }
+  assert.match(fork, /Find a walk/);
+});
+
+test("a brief-specific headline beats a perfectly sized slogan even when the latter repeats the brand", async () => {
+  const { db, client, orchestrator } = makeTestHarness();
+  client.chatCompletion = async params => {
+    const {style} = JSON.parse(params.messages.find(m => m.role === "user")!.content.split("\n", 1)[0]);
+    const headline = style === 10 ? "Rent a violin" : "A clearer way forward with Atlas";
+    const subheadline = style === 10 ? "Choose a rental instrument for your first recital."
+      : "Manage business accounts and transactions in one place.";
+    return {
+      content: JSON.stringify({headline, subheadline}), finish_reason: "stop",
+      completion_tokens: 60, model: "fixture", duration_ms: 1, prompt_tokens: 100,
+    };
+  };
+  try {
+    const result = await orchestrator.launchRun({
+      input: 'Atlas: violins for students. A clearer design with blue accents. CTA "Get started".', count:16,
+    }).completion;
+    const saved = db.getRun(result.id)!;
+    assert.equal(saved.top_pick_indices[0], 10);
+    assert.ok(saved.agents[10].score! > saved.agents[0].score!);
+    assert.equal(saved.agents[10].spec?.cta_primary, "Get started");
+    assert.equal(saved.agents[0].spec?.headline_source, "response", "paraphrases remain inspectable");
+  } finally {
+    db.close();
+  }
 });

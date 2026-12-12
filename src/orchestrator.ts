@@ -920,7 +920,7 @@ export class DesignSwarmOrchestrator {
                   inferMs: inferRes.inferMs,
                   execMs,
                   directionIndex: agt.agent_index,
-                });
+                }, briefCtx);
 
                 agt.status = "ready";
                 agt.infer_ms = inferRes.inferMs;
