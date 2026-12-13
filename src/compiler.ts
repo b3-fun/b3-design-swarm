@@ -1,4 +1,5 @@
 import { renderLayout } from "./page.ts";
+import { dateAction, scheduleClaim, scheduleFor } from "./schedule.ts";
 import { artRequest } from "./art.ts";
 import { buildConcept } from "./concepts.ts";
 import crypto from "node:crypto";
@@ -252,6 +253,18 @@ export function parseAndSanitizeSpec(
     visual_motif: visualMotif,
     proof_logos: proofLogos,
   };
+  if (fb.schedule) {
+    if (scheduleClaim(revised.headline)) {
+      revised.headline = fb.headline;
+      revised.headline_source = "template";
+    }
+    for (const key of ["eyebrow","subheadline","cta_primary","cta_secondary"] as const) {
+      if (scheduleClaim(revised[key])) revised[key] = fb[key];
+    }
+    revised.feature_cards = revised.feature_cards.map((card,i) =>
+      scheduleClaim(card.title) || scheduleClaim(card.body) ? fb.feature_cards[i] : card);
+    if (!dateAction.test(revised.cta_primary) && !dateAction.test(revised.cta_secondary)) revised.cta_secondary = "View dates";
+  }
   if (fb.exact_cta) revised.cta_primary = fb.exact_cta;
   if (fb.art?.singleAction) revised.cta_secondary = "";
   if (fb.exact_headline) revised.headline = fb.exact_headline;
@@ -283,6 +296,12 @@ export function buildDefaultSpec(
   spec.image_topic = ctx.inputKind === "url" ? [ctx.input,ctx.scrape?.title].join(" ") : brief;
   spec.exact_cta = /\b(?:cta|(?:primary |main )?button|call to action)(?:\s+(?:text|label|says?|reads?|is|to|as|should|be))*\s*[:=]?\s*["“']([^"”'\n]{1,36})["”']/i.exec(request)?.[1] || prior?.exact_cta;
   spec.exact_headline = /\b(?:headline|title|h1)(?:\s+(?:says?|reads?|is|to|as|should|be))*\s*[:=]?\s*["“']([^"”'\n]{1,78})["”']/i.exec(request)?.[1] || prior?.exact_headline;
+  const schedule = scheduleFor(ctx.inputKind === "pitch" ? brief : "", ctx.revision || "", prior?.schedule);
+  if (schedule) {
+    spec.schedule = schedule;
+    spec.exact_cta ||= /\blead with (book (?:a |an |the )?(?:class|workshop|session|event|ticket))\b/i.exec(request)?.[1];
+    if (!dateAction.test(spec.exact_cta || spec.cta_primary)) spec.cta_secondary = "View dates";
+  }
   if (spec.exact_cta) spec.cta_primary = spec.exact_cta;
   if (spec.art.singleAction) spec.cta_secondary = "";
   if (spec.exact_headline) spec.headline = spec.exact_headline;

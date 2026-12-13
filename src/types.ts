@@ -56,6 +56,7 @@ export interface DesignPalette {
 
 export interface DesignSpec {
   revisions?: string[];
+  schedule?: import("./schedule.ts").Schedule;
   image_topic?: string;
   art?: import("./art.ts").ArtRequest;
   exact_headline?: string;

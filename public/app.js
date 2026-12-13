@@ -175,6 +175,11 @@ function setDensityMode(mode) {
 }
 
 // ── Crisp iframe scaling via ResizeObserver (1200x750 -> card 16:10 box) ─────
+// Fragment-only links in srcdoc otherwise resolve against the studio URL.
+// Leave relative photos and the standalone HTML untouched.
+function previewHtml(html) {
+  return html.replaceAll('href="#','href="about:srcdoc#');
+}
 const pendingHtml = new WeakMap();
 function initTileScaling() {
   // A 64-way wall should only lay out HTML documents near the viewport.
@@ -191,7 +196,7 @@ function initTileScaling() {
       // This keeps their viewport in CSS pixels during high-DPI emulation.
       // Scripts remain disabled. Every generated page keeps an opaque origin.
       frame.setAttribute("sandbox", sample ? "allow-same-origin" : "");
-      frame.srcdoc = html;
+      frame.srcdoc = previewHtml(html);
       frame.style.transform = `scale(${viewport.clientWidth / 1200})`;
       // Keep the placeholder until the sandboxed page (and its hero) has loaded.
       frame.addEventListener("load", () => {
@@ -696,7 +701,7 @@ function comparisonDocument(run, agents) {
     const parent = item.mutation_label ? ` · ${item.direction_name}` : "";
     return `<article>
       <h2>${label}${escapeHtml(parent)}</h2>
-      <div class="frame"><iframe title="${label}" sandbox="" referrerpolicy="no-referrer" srcdoc="${source}"></iframe></div>
+      <div class="frame"><iframe title="${label}" sandbox="" referrerpolicy="no-referrer" srcdoc="${escapeHtml(previewHtml(item.html))}"></iframe></div>
       <details><summary>Direction &amp; HTML</summary>
         <p>${escapeHtml(description)}</p>
         <pre aria-label="HTML for ${label}" tabindex="0"><code>${source}</code></pre>
@@ -797,7 +802,7 @@ function selectDesign(index) {
       <button class="b3-btn b3-btn-raised inspect">Inspect</button>
       <button class="b3-btn b3-btn-raised fork">Fork ×16</button></div>
       <div class="pair-frame"><iframe sandbox="" title="${escapeHtml(name)}"></iframe></div>`;
-    column.querySelector("iframe").srcdoc = item.html;
+    column.querySelector("iframe").srcdoc = previewHtml(item.html);
     column.querySelector(".inspect").onclick = () => {
       comparison.close();
       openPreviewModal(idx);
@@ -1481,7 +1486,6 @@ function openPreviewModal(agentIndex) {
     : agt.direction_name;
   els.modalHeadlineSub.textContent = agt.spec?.headline || run.display_title;
   els.modalScorePill.textContent = run.mode === "example" ? "Example" : agt.rank ? `Rank ${agt.rank}` : statusLabel(agt.status);
-  els.modalIframe.srcdoc = agt.html;
   const example = run.mode === "example";
   revisionInput.value = "";
   document.getElementById("revision-note").textContent = demoMode ? "Simulation · Try color, type or a quoted CTA" : "16 designs · Uses credits · Public edits only";
@@ -1504,6 +1508,13 @@ function openPreviewModal(agentIndex) {
   if (els.previewModal.hidden) setModalViewport(matchMedia("(max-width:640px)").matches ? "mobile" : "desktop");
   if (els.previewModal.hidden) state.returnTo = document.activeElement;
   els.previewModal.hidden = false;
+  // A previous in-frame fragment navigation can leave Chromium displaying
+  // a blank subframe on reuse. Mount the new document at the visible size.
+  const frame = els.modalIframe.cloneNode(false);
+  frame.srcdoc = previewHtml(agt.html);
+  els.modalIframe.replaceWith(frame);
+  els.modalIframe = frame;
+  fitPreview();
   document.querySelector(".studio-shell").inert = true;
   els.btnModalClose.focus();
   document.body.style.overflow = "hidden";

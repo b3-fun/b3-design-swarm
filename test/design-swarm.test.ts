@@ -911,3 +911,36 @@ test("a named brand and color directions do not double as a subject for the phot
     assert.ok(page.spec.feature_cards.some(c=>c.title === "Trails"));
   }
 });
+
+test("workshop actions reach an explicit sample schedule, with model timing and booking claims excluded", () => {
+  const ctx = {input:"North Wheel is a pottery studio. Show evening workshops. Lead with Book a class and show the next dates.",
+    inputKind:"pitch" as const,brandName:"North Wheel",displayTitle:"North Wheel",scrape:null,fallbackExcerpt:""};
+  const raw = JSON.stringify({headline:"Make a bowl",cta1:"Start",cta2:"View next dates",
+    schedule:{dates:["June 12"]},features:[["Studio","Next sessions","Classes start at 6 PM"],["Clay","Sold out","Only two seats left"]]});
+  for (const dir of ART_DIRECTIONS.slice(0,16)) {
+    const spec = parseAndSanitizeSpec(raw,dir,ctx);
+    const {html} = compileDesignHtml(spec,dir);
+    assert.equal(spec.schedule?.sample,true);
+    assert.match(html,/class="primary" href="#schedule">Book a class/);
+    assert.match(html,/class="secondary" href="#schedule">View next dates/);
+    assert.match(html,/id="schedule".*\n.*Evening workshops/);
+    assert.match(html,/Sample schedule/);
+    assert.match(html,/Booking is not connected/);
+    assert.doesNotMatch(html,/6 PM|seats left|June 12|Sold out/);
+  }
+});
+
+test("a supplied event schedule preserves dates and times across revisions and replaces sample dates", () => {
+  const dir = ART_DIRECTIONS[0];
+  const ctx = {input:"Town Hall: next events. Friday, May 3 at 6:30 PM, May 17 from 6–8 pm and 2027-05-22.",
+    inputKind:"pitch" as const,brandName:"Town Hall",displayTitle:"Town Hall",scrape:null,fallbackExcerpt:""};
+  const first = buildDefaultSpec(dir,ctx);
+  assert.deepEqual(first.schedule?.dates,["Friday, May 3 at 6:30 PM","May 17 from 6–8 pm","2027-05-22"]);
+  const page = compileDesignHtml(first,dir).html;
+  assert.doesNotMatch(page,/Sample schedule/);
+  for (const date of first.schedule!.dates) assert.ok(page.includes("<li>"+date+"</li>"));
+  const next = buildDefaultSpec(dir,{...ctx,parent:first,revision:"Move events to Jul 8, 15 and 22, 2027."});
+  assert.deepEqual(next.schedule?.dates,["Jul 8, 15 and 22, 2027"]);
+  assert.deepEqual(buildDefaultSpec(dir,{...ctx,parent:next,revision:"More whitespace"}).schedule,next.schedule);
+  assert.equal(buildDefaultSpec(dir,{...ctx,input:"Town Hall: calendar sync and due dates for software teams"}).schedule,undefined);
+});

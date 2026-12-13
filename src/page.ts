@@ -1,4 +1,5 @@
 import { artDirection, photoFor, foreground } from "./art.ts";
+import { bookingAction, dateAction } from "./schedule.ts";
 import { productArt } from "./illustrations.ts";
 import type { DesignSpec, ArtDirection, LayoutArchetype } from "./types.ts";
 
@@ -116,7 +117,14 @@ export function renderLayout(s:DesignSpec,dir:ArtDirection) {
   const display = t.serif ? "Georgia,serif" : t.mono ? "monospace" : "Arial,sans-serif";
   const logo = ["M2 27 14 3l12 24H2ZM9 18h10","M14 0v28M0 14h28M4 4l20 20M4 24 24 4","M1 24 12 3M9 24 20 3M17 24l10-19","M2 14 14 2l12 12-12 12ZM2 14h24"][d.index%4];
   const pieces = s.feature_cards.map((item,i)=>`<article id="part-${i}"><span class="serial">0${i+1}</span><h2>${esc(item.title)}</h2><p>${esc(item.body)}</p></article>`).join("");
-  const nav = s.feature_cards.map((item,i)=>`<a href="#part-${i}">${esc(item.title)}</a>`).join("");
+  const schedule = s.schedule;
+  const target = (label:string, fallback:string) =>
+    schedule && (dateAction.test(label) || bookingAction.test(label)) ? "schedule" : fallback;
+  const nav = s.feature_cards.map((item,i)=>`<a href="#${target(item.title,"part-"+i)}">${esc(item.title)}</a>`).join("");
+  const calendar = schedule ? `<section id="schedule" aria-labelledby="schedule-title" tabindex="-1">
+<div><h2 id="schedule-title">${esc(schedule.title)}</h2>
+<p>${schedule.sample ? "<strong>Sample schedule</strong> · " : ""}Booking is not connected.</p></div>
+<ul>${schedule.dates.map(date=>`<li>${esc(date)}</li>`).join("")}</ul></section>` : "";
   const size = s.headline.length>44?5.1:s.headline.length>32?5.8:6.6;
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(s.brand_name)} — ${esc(s.headline)}</title>
@@ -146,6 +154,11 @@ h2{font:500 clamp(22px,2.2vw,42px)/1.05 ${display};letter-spacing:-.04em;margin:
 article p{opacity:.83;max-width:44ch}article:target{outline:2px solid currentColor;outline-offset:5px}
 footer{border-top:1px solid var(--line);font-size:14px;flex-wrap:wrap}
 ${layouts[d.layout]}
+${schedule ? `#schedule{display:flex;align-items:center;flex-wrap:wrap;gap:24px;justify-content:space-between;padding:32px 4.5vw;background:var(--wash);border-top:1px solid var(--line)}
+#schedule h2{margin:0 0 8px}#schedule p{font-size:14px}#schedule ul{list-style:none;display:flex;gap:8px;flex-wrap:wrap}
+#schedule li{padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--paper);font-weight:600;font-variant-numeric:tabular-nums}
+#schedule:target{box-shadow:inset 4px 0 var(--a)}
+@media(max-width:760px){#schedule{padding:24px 5vw;gap:16px}#schedule li{font-size:15px;padding:8px 10px}}` : ""}
 .art{${asset}}
 ${cover ? `main{display:grid;grid-template-columns:1fr;position:relative;min-height:clamp(500px,53vw,920px);padding:6vw 5vw;isolation:isolate}
 .intro{position:relative;margin:auto;color:white;z-index:1;text-align:center;max-width:900px}
@@ -167,8 +180,8 @@ ${art.quiet?".kicker,.serial,.secondary{display:none}h1{font-weight:400;text-tra
 </style></head><body data-layout="${d.layout}">
 <header id="top"><a class="brand" href="#top"><svg class="mark" width="29" height="29" viewBox="0 0 28 28" aria-hidden="true"><path d="${logo}" stroke="currentColor" stroke-width="3.4" fill="none"/></svg>${esc(s.brand_name)}</a><nav class="menu">${nav}</nav></header>
 <main><div class="intro"><div class="kicker">${esc(s.eyebrow)}</div><h1>${esc(s.headline)}</h1><p class="summary">${esc(s.subheadline)}</p>
-<div class="actions"><a class="primary" href="#details">${esc(s.cta_primary)} <span aria-hidden="true">↗</span></a>${art.singleAction ? "" : `<a class="secondary" href="#part-1">${esc(s.cta_secondary)}</a>`}</div></div>
+<div class="actions"><a class="primary" href="#${target(s.cta_primary,"details")}">${esc(s.cta_primary)} <span aria-hidden="true">↗</span></a>${art.singleAction ? "" : `<a class="secondary" href="#${target(s.cta_secondary,schedule?"details":"part-1")}">${esc(s.cta_secondary)}</a>`}</div></div>
 ${art.image==="none"?"":`<div class="art"${photo?` role="img" aria-label="${esc(photo.alt)}"`:""}>${graphic}</div>`}</main>
-<section id="details">${pieces}</section><footer><strong>${esc(s.brand_name)}</strong>${photo?.credit?`<span>Photo · ${esc(photo.credit)}</span>`:""}<a href="#top">Back to top ↑</a></footer>
+${calendar}<section id="details">${pieces}</section><footer><strong>${esc(s.brand_name)}</strong>${photo?.credit?`<span>Photo · ${esc(photo.credit)}</span>`:""}<a href="#top">Back to top ↑</a></footer>
 </body></html>`;
 }
