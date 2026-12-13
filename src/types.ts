@@ -63,6 +63,7 @@ export interface DesignSpec {
   exact_cta?: string;
   // Optional for snapshots assembled before per-design evidence was recorded.
   headline_source?: "response" | "template";
+  headline_edit?: "editorial" | "duplicate";
   copy_truncated?: boolean;
   html_check?: "matched" | "unconfirmed";
   brand_name: string;

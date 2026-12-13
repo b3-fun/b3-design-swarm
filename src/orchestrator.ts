@@ -11,6 +11,7 @@ import {
   compileDesignHtml,
   parseAndSanitizeSpec,
   scoreCompiledDesign,
+  varyHeadline,
 } from "./compiler.ts";
 import type { BriefContext } from "./compiler.ts";
 import type { AppConfig } from "./config.ts";
@@ -772,6 +773,7 @@ export class DesignSwarmOrchestrator {
       });
 
       // Reserve capacity for complete waves, recycle individual verified VMs.
+      const headlines = new Set<string>();
       const waveSizes = planWaveSizes(run.agents.length);
       const waveSlices: Array<{ waveIndex: number; agents: AgentDesignRecord[] }> = [];
       let cursor = 0;
@@ -868,6 +870,7 @@ export class DesignSwarmOrchestrator {
                   agt.mutation_label,
                   inferRes.lengthLimited,
                 );
+                varyHeadline(spec, headlines, briefCtx, direction);
                 const compiled = compileDesignHtml(spec, direction);
 
                 agt.status = "verifying";

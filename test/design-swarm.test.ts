@@ -974,3 +974,25 @@ test("a scarce exact photograph is reserved for the cover unless the brief calls
   assert.deepEqual(images(""),[false,true,false,false,false,false]);
   assert.ok(images("Use photography.").every(Boolean));
 });
+
+test("the studio replaces repeated lines and demeaning copy before the sandbox check, preserving quoted headlines", async () => {
+  const {db,client,orchestrator}=makeTestHarness();
+  const input = "Kiln Social: beginner pottery workshops in Brooklyn.";
+  client.chatCompletion = async params => {
+    const {style}=JSON.parse(params.messages.find(m=>m.role==="user")!.content.split("\n")[0]);
+    const headline = style===4 ? "Fix Your Clumsy Clay Hands" : style===3 ? "Master clay on the Kilnwheel"
+      : style%2 ? "Beginner pottery in Brooklyn!" : "Beginner Pottery in Brooklyn";
+    return {content:JSON.stringify({headline}),finish_reason:"stop",duration_ms:1,model:"fixture",prompt_tokens:60,completion_tokens:10};
+  };
+  try {
+    const run = await orchestrator.launchRun({input,count:16}).completion;
+    assert.equal(run.status,"completed");
+    assert.ok(run.agents.every(a=>a.spec?.html_check==="matched"));
+    assert.equal(run.agents.filter(a=>a.spec?.headline_source==="response").length,1);
+    assert.ok(run.agents.some(a=>a.spec?.headline_edit==="duplicate"));
+    assert.equal(new Set(run.agents.map(a=>a.spec?.headline.toLowerCase().replace(/\W/g,""))).size,16);
+    for(const a of run.agents) assert.doesNotMatch(a.html!,/clumsy|kilnwheel/i);
+    const exact = await orchestrator.launchRun({input:input+' Headline "Get your hands muddy".',count:16}).completion;
+    assert.ok(exact.agents.every(a=>a.spec?.headline==="Get your hands muddy"));
+  } finally {db.close()}
+});

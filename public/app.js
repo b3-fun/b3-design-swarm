@@ -394,6 +394,9 @@ function renderContribution(run, agent) {
     return;
   }
   if (spec.exact_headline) line("Headline", "Requested wording");
+  else if (spec.headline_edit) {
+    line("Headline", spec.headline_edit === "duplicate" ? "Studio copy · Repeated headline replaced" : "Studio copy · Editorial revision");
+  }
   else if (spec.headline_source) {
     const fallback = spec.headline_source === "template";
     line("Headline", fallback ? "Template fallback" : demo ? "Simulated response" : "Model response", fallback ? "warning" : "quiet");
