@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { ceramicIllustration } from "./illustrations.ts";
 import type { ArtDirection, DesignSpec } from "./types.ts";
 
 type Photo = { file: string; alt: string; tags: string[]; credit?: string; source?: string };
@@ -109,6 +110,7 @@ export function artRequest(text: string, previous?: ArtRequest): ArtRequest {
 
 export function photoFor(topic:string, direction:ArtDirection, art:ArtRequest): Photo | undefined {
   if (art.image === "none" || art.image === "graphic") return;
+  if (art.image !== "photo" && ceramicIllustration(topic, direction.layout)) return;
   // Color phrases describe the palette. Avoid mountain shots for "forest green".
   const tokens = words(topic.replace(/\b(?:(?:forest|leaf|olive|apple|mint|sea)[ -]green|(?:ocean|sea|sky|lake)[ -]blue|(?:coffee|chocolate)[ -]brown|clay[ -]red|rose[ -]pink|lemon[ -]yellow|cloud[ -]white)\b/gi, ""));
   if (tokens.has("airbnb")) tokens.add("travel");
@@ -125,16 +127,19 @@ export function photoFor(topic:string, direction:ArtDirection, art:ArtRequest): 
   // can use pastry imagery, while a sourdough brief needs an actual loaf.
   const exact = ["sourdough","bread","coastal","ocean","headphones","shoes","yoga","skincare","compute"]
     .find(tag => tokens.has(tag) && ranked.some(item=>item.p.tags.includes(tag)));
-  if (exact) {
-    const matches = ranked.filter(item=>item.p.tags.includes(exact));
-    if (art.image==="photo" || direction.index%3!==0) return matches[direction.index%matches.length].p;
-    return;
-  }
-  const style = direction.layout;
-  if (art.image !== "photo" && ["swiss","brutalist","industrial","cockpit","terminal","poster","gradient"].includes(style)) return;
-  const matches = ranked.filter(item=>item.score === ranked[0].score ||
+  const matches = exact ? ranked.filter(item=>item.p.tags.includes(exact)) : ranked.filter(item=>item.score === ranked[0].score ||
     groups.some(group=>group.some(w=>ranked[0].p.tags.includes(w)) && group.some(w=>item.p.tags.includes(w))));
-  return matches[direction.index%matches.length].p;
+  // Keep the most relevant photograph for the opening cover. Use a
+  // second shot on the adjacent split layout when the catalog has one.
+  // Do not fill a row with the same stock shot just to meet the count.
+  const style = direction.layout;
+  if (art.image !== "photo") {
+    if (["swiss","brutalist","industrial","cockpit","terminal","poster","gradient"].includes(style)) return;
+    if (matches.length < 3 && ["bento","fintech"].includes(style)) return;
+    if (matches.length === 1 && ["luxury","glass"].includes(style)) return;
+  }
+  const slot = style === "keynote" ? 0 : style === "luxury" && matches.length === 2 ? 1 : direction.index;
+  return matches[slot % matches.length].p;
 }
 
 export function artDirection(spec: DesignSpec, dir: ArtDirection) {

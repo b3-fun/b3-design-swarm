@@ -1,10 +1,61 @@
 import type { ArtDirection, DesignSpec } from "./types.ts";
 
+// The brief may not be repeated in the generated headline. Match the subject
+// against the original offer so copy changes don't silently swap the artwork.
+const ceramics = /\b(?:pottery|ceramics?|stoneware|porcelain|clay (?:class|workshop|studio)|kilns?)\b/i;
+export function ceramicIllustration(topic: string, layout: ArtDirection["layout"]) {
+  return ceramics.test(topic) && ["swiss", "bento", "brutalist", "fintech", "organic"].includes(layout);
+}
+
+function ceramicArt(dir: ArtDirection) {
+  const {ink, accent, bg} = dir.theme;
+  const stamp = (x:number,y:number,r:number,color:string) =>
+    `<g transform="translate(${x} ${y})" fill="${color}">${Array.from({length:8},(_,i)=>
+      `<ellipse rx="${r*.28}" ry="${r*.58}" cy="-${r*.48}" transform="rotate(${i*45})"/>`).join("")}</g>`;
+  switch (dir.layout) {
+    case "brutalist":
+      return `<g transform="rotate(-10 200 142)" stroke="#241910" stroke-width="7" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M291 88C409 49 379 211 278 196L270 163C333 168 351 101 285 121Z" fill="#fff2d2"/>
+        <path d="M96 63Q83 230 170 232L229 231Q306 220 301 63Z" fill="#fff2d2"/>
+        <ellipse cx="198" cy="63" rx="102" ry="24" fill="#dd693e"/>
+        <path d="M158 159q28 42 69 4M170 126v9m47-10v9M55 90 23 80m45-15L52 42m15 142-29 11m276-145 21-23" />
+        </g>${stamp(333,221,22,"#241910")}${stamp(80,232,13,"#241910")}`;
+    case "bento":
+      return `<rect width="420" height="268" fill="#e7b233"/>
+        <path fill="#aa3e20" d="M0 131 212 118l-17 150H0Z"/><path fill="#614c82" d="M208 0H420V268H195Z"/>
+        <g transform="rotate(-7 229 117)"><path fill="#f9dfcf" d="M127 15H282L245 60Q398 158 275 250H144Q41 176 170 60Z"/>
+        <path d="M253 51Q395 41 329 141L310 121Q357 73 266 78Z" fill="#f9dfcf"/>
+        ${stamp(202,150,61,"#b13517")}<circle cx="202" cy="150" r="15" fill="#f7cc3b"/></g>
+        ${stamp(48,53,37,"#fff3d9")}${stamp(368,210,24,"#e7b233")}`;
+    case "fintech":
+      return `<rect width="420" height="268" fill="${bg}"/>
+        <g stroke="${ink}" fill="none" stroke-width="1.6">${Array.from({length:26},(_,i)=>{
+          const radius = 60 + 64*Math.sin(Math.PI*i/25)**2 - 23*Math.sin(Math.PI*i/13);
+          return `<ellipse cx="210" cy="${34+i*8}" rx="${radius.toFixed(2)}" ry="${12+i*.24}"/>`;
+        }).join("")}</g>`;
+    case "organic":
+      return `<rect width="420" height="268" fill="#e4dac4"/><circle cx="288" cy="84" r="65" fill="#bb502b"/>
+        <path fill="#794c34" d="M0 210Q227 205 420 176V268H0Z"/>
+        <path fill="#1e4237" d="M102 226Q49 132 124 92V30H177V92Q245 138 195 226Z"/>
+        <path fill="#fbf2db" d="M170 145Q247 122 366 145Q354 219 308 236H221Q187 213 170 145Z"/>
+        <ellipse cx="268" cy="145" rx="98" ry="13" fill="#c7ad80"/>
+        <path stroke="#794c34" stroke-width="4" d="M183 173Q266 196 358 171M188 187Q273 210 351 185"/>`;
+    default:
+      return `<rect width="420" height="268" fill="${accent}"/>
+        <path d="M64 51H356Q344 143 248 153H172Q76 143 64 51ZM78 162H342Q307 235 210 235T78 162Z" fill="${ink}"/>
+        <ellipse cx="210" cy="51" rx="146" ry="26" fill="${bg}"/>
+        <ellipse cx="210" cy="51" rx="110" ry="14" fill="${ink}"/>`;
+  }
+}
+
 // Original inline art stays in the downloaded HTML. No remote images or script.
 export function productArt(s: DesignSpec, dir: ArtDirection): string | null {
   const t = dir.theme;
   const ink = t.ink, surface = t.bg, accent = t.accent;
   const topic = [s.brand_name, s.tagline, s.headline, s.subheadline].join(" ");
+  if (ceramicIllustration(s.image_topic || topic, dir.layout)) {
+    return `<svg viewBox="0 0 420 268" role="img" aria-label="Studio ceramics" fill="none" xmlns="http://www.w3.org/2000/svg">${ceramicArt(dir)}</svg>`;
+  }
   // Leave some directions typographic or abstract, especially the poster styles.
   if (!["swiss","bento","split","trust","glass","luxury","organic","magazine","memo","keynote","brutalist","industrial"].includes(dir.layout)) return null;
   const wrap = (label: string, art: string) =>

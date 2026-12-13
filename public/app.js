@@ -405,6 +405,25 @@ function renderContribution(run, agent) {
   } else line("Sandbox check", "Not recorded");
 }
 
+// Collapse the editor once, on completion. Never hide an in-progress edit
+// or discard a draft when moving between a run and its variations.
+const briefPanel = document.getElementById("brief-panel");
+const editBrief = document.getElementById("edit-brief");
+function showBriefSummary() {
+  const run = getDisplayedRun();
+  const brief = els.promptInput.value.trim();
+  if (run?.status !== "completed" || !brief || briefPanel.contains(document.activeElement)
+    || brief !== (state.originalRun || run).input.trim()) return;
+  document.getElementById("current-brief").textContent = brief;
+  briefPanel.hidden = true;
+  editBrief.hidden = false;
+}
+editBrief.onclick = () => {
+  editBrief.hidden = true;
+  briefPanel.hidden = false;
+  els.promptInput.focus();
+};
+
 // ── Main Render Orchestrator ──────────────────────────────────────────────────
 function renderFullView() {
   const run = getDisplayedRun();
@@ -629,10 +648,12 @@ const compare = document.getElementById("compare-toggle");
 const compareExample = document.getElementById("btn-compare-example");
 compareExample.addEventListener("click", () => {
   if (getDisplayedRun()?.mode !== "example" || state.modalAgentIndex == null) return;
-  choices = [state.modalAgentIndex];
-  choosing = true;
+  const index = state.modalAgentIndex;
   closePreviewModal();
-  paintChoices();
+  if (choices.length === 2 && choices.includes(index)) return showPair();
+  if (choices.length === 1 && !choices.includes(index)) return togglePin(index);
+  choosing = true;
+  setChoices([index]);
   compare.scrollIntoView({block:"nearest"});
 });
 const comparison = document.getElementById("comparison");
@@ -642,42 +663,86 @@ let choosing = false;
 let choices = [];
 let comparisonId;
 
+// Pins belong to the run. The same agent index can exist in both a parent
+// and a fork. Keep only IDs in memory, never a copy of the brief or HTML.
+const pinnedByRun = new Map();
+function setChoices(indices) {
+  choices = indices;
+  if (comparisonId) {
+    if (choices.length) pinnedByRun.set(comparisonId, choices);
+    else pinnedByRun.delete(comparisonId);
+  }
+  paintChoices();
+}
+
 function paintChoices() {
   compare.setAttribute("aria-pressed", String(choosing));
-  compare.textContent = choosing ? "Cancel" : "Compare";
+  compare.textContent = choosing ? "Cancel" : choices.length === 2 ? "Compare 2" : choices.length ? "Compare +1" : "Compare";
   compareHint.textContent = choosing ? (choices.length ? "Select one more" : "Select two designs") : "";
   els.designGrid.classList.toggle("choosing", choosing);
+  document.getElementById("clear-pins").hidden = !choices.length || choosing;
   for (const tile of els.designGrid.querySelectorAll("[data-agent-index]")) {
-    const selected = choices.includes(Number(tile.dataset.agentIndex));
+    const index = Number(tile.dataset.agentIndex);
+    const selected = choices.includes(index);
     tile.classList.toggle("selected", selected);
-    if (choosing) tile.setAttribute("aria-pressed", String(selected));
-    else tile.removeAttribute("aria-pressed");
+    const pin = tile.querySelector(".tile-pin");
+    pin.setAttribute("aria-pressed", String(selected));
+    pin.disabled = choices.length === 2 && !selected;
+    pin.title = pin.disabled ? "Clear a pin to choose another design" : selected ? "Unpin" : "Pin to compare";
+    pin.setAttribute("aria-label", `${pin.title} · ${index+1} ${tile.getAttribute("aria-label")}`);
   }
 }
 
 function syncComparison(run) {
-  compare.hidden = run?.status !== "completed" || run.agents.filter(a => a.status === "ready" && a.html).length < 2;
+  compare.hidden = !run || run.agents.filter(a=>a.status === "ready" && a.html).length < 2;
   if (comparisonId !== run?.id) {
     comparisonId = run?.id;
-    choices = [];
+    choices = (pinnedByRun.get(comparisonId) || []).filter(index =>
+      run.agents.some(a=>a.agent_index === index && a.status === "ready" && a.html));
     choosing = false;
     comparison.close();
   }
   paintChoices();
 }
 
+document.getElementById("clear-pins").onclick = () => {
+  setChoices([]);
+  compare.focus({preventScroll:true});
+};
 compare.addEventListener("click", () => {
+  if (choices.length === 2) return showPair();
   choosing = !choosing;
-  choices = [];
   paintChoices();
-  if (choosing) els.designGrid.querySelector('[data-ready="true"]')?.focus({preventScroll:true});
+  if (choosing) els.designGrid.querySelector('[data-ready="true"]:not(.selected)')?.focus({preventScroll:true});
 });
 
-const pairScale = new ResizeObserver(entries => {
-  for (const {target, contentRect} of entries) {
-    target.querySelector("iframe").style.transform = `scale(${contentRect.width / 1200})`;
+function togglePin(index) {
+  if (choices.includes(index)) setChoices(choices.filter(i=>i!==index));
+  else if (choices.length < 2) setChoices([...choices, index]);
+  if (choices.length === 2) showPair();
+}
+
+function fitPair(viewport) {
+  const phone = pair.dataset.viewport === "mobile";
+  const frame = viewport.querySelector("iframe");
+  const width = phone ? 390 : 1200;
+  const scale = viewport.clientWidth / width;
+  if (!scale) return;
+  frame.style.width = width+"px";
+  frame.style.height = Math.ceil(viewport.clientHeight/scale)+"px";
+  frame.style.transform = `scale(${scale})`;
+}
+const pairScale = new ResizeObserver(entries => entries.forEach(({target})=>fitPair(target)));
+function pairViewport(mode) {
+  pair.dataset.viewport = mode;
+  for (const button of comparison.querySelectorAll("[data-pair-mode]")) {
+    const active = button.dataset.pairMode === mode;
+    button.classList.toggle("active",active);
+    button.setAttribute("aria-pressed",String(active));
   }
-});
+  pair.querySelectorAll(".pair-frame").forEach(fitPair);
+}
+comparison.querySelectorAll("[data-pair-mode]").forEach(b => b.onclick = () => pairViewport(b.dataset.pairMode));
 
 function agentTitle(item) {
   const number = String(item.agent_index + 1).padStart(2, "0");
@@ -784,14 +849,17 @@ function selectDesign(index) {
   const run = getDisplayedRun();
   if (!choosing) {
     noteExample(run);
-    choices = [index];
-    paintChoices();
     openPreviewModal(index);
     return;
   }
-  choices = choices.includes(index) ? choices.filter(i => i !== index) : [...choices, index];
+  togglePin(index);
+}
+
+function showPair() {
+  const run = getDisplayedRun();
+  if (run?.id !== comparisonId || choices.length !== 2 || comparison.open) return;
+  choosing = false;
   paintChoices();
-  if (choices.length < 2) return;
   noteExample(run);
   document.getElementById("pair-brief").textContent = run.input;
   for (const idx of choices) {
@@ -806,8 +874,9 @@ function selectDesign(index) {
     column.querySelector(".inspect").onclick = () => {
       comparison.close();
       openPreviewModal(idx);
+      setModalViewport(pair.dataset.viewport);
     };
-    column.querySelector(".fork").hidden = run.mode === "example";
+    column.querySelector(".fork").hidden = run.mode === "example" || els.btnLaunch.disabled;
     column.querySelector(".fork").onclick = () => {
       comparison.close();
       void launchForkFromTile(run.id, idx);
@@ -816,13 +885,13 @@ function selectDesign(index) {
     pairScale.observe(column.querySelector(".pair-frame"));
   }
   comparison.showModal();
+  pairViewport(pair.dataset.viewport || "desktop");
 }
 
 comparison.addEventListener("close", () => {
   pairScale.disconnect();
   pair.replaceChildren();
   choosing = false;
-  choices = [];
   paintChoices();
 });
 
@@ -889,6 +958,11 @@ function buildDesignCardElement(run, agt) {
       </div>
       <div class="tile-footer-right">
         <span class="tile-pick-pill" hidden></span>
+        <button type="button" class="b3-btn tile-pin" data-size="sm" data-icon hidden>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12a1 1 0 0 1 1 1v17l-7-5-7 5V4a1 1 0 0 1 1-1Z"/>
+          </svg>
+        </button>
         <span class="tile-time tabular-nums">${agt.total_ms ? (agt.total_ms / 1000).toFixed(1) + "s" : statusLabel(agt.status)}</span>
       </div>
     </div>
@@ -903,7 +977,8 @@ function buildDesignCardElement(run, agt) {
   observeTileViewport(vp);
 
   card.addEventListener("click", (e) => {
-    if (!choosing && (e.target.closest(".agent-link") || card.dataset.ready !== "true")) {
+    if (e.target.closest(".tile-pin")) return togglePin(agt.agent_index);
+    if (e.target.closest(".agent-link") || card.dataset.ready !== "true") {
       inspectDesigner(agt.agent_index);
       return;
     }
@@ -968,6 +1043,7 @@ function hydrateTileIframe(card, agt, animateReveal) {
   pendingHtml.set(viewport, {html:agt.html, sample:state.example?.agents.includes(agt) === true});
   state.visibility.observe(viewport);
   card.dataset.ready = "true";
+  card.querySelector(".tile-pin").hidden = false;
   if (animateReveal) {
     card.classList.add("is-just-ready");
   }
@@ -1079,6 +1155,7 @@ async function startNewRun(input, count) {
     state.activeView = "original";
     state.runStartedPerf = performance.now();
     renderFullView();
+    if (document.activeElement === els.promptInput && els.promptInput.value.trim() === trimmed) els.promptInput.blur();
     attachRunStream(run.id, "original", activity);
   } catch (err) {
     setBusyUi(false);
@@ -1203,6 +1280,7 @@ function attachRunStream(runId, slot, activity) {
     setBusyUi(false);
     setLiveStatus("live", `${demo ? "Simulated" : "Done"}${elapsed}`);
     renderFullView();
+    showBriefSummary();
     void refreshHistoryList();
   }
   function fail(disconnected = false) {
@@ -1370,6 +1448,7 @@ function attachRunStream(runId, slot, activity) {
         els.tabForked.textContent = `16 Forked Variations (${run.completed_count}/16)`;
       }
       updateDesignCardElement(run, updated, true);
+      syncComparison(run);
       paintProgress(run);
       renderSpeedRace(run, performance.now() - state.runStartedPerf);
     }
@@ -1430,11 +1509,15 @@ function inspectDesigner(index) {
   noteExample(run);
   renderContribution(run, agent);
   const spec = agent.spec;
+  // The label describes the actual compiled result, including older runs.
+  const image = agent.html?.match(/<div class="art" role="img" aria-label="([^"]+)"/)?.[1]
+    || agent.html?.match(/<div class="art"><svg[^>]*aria-label="([^"]+)"/)?.[1];
   const demo = run.mode === "demo";
   const ms = n => n == null ? "" : `${Math.round(n)} ms`;
   const rows = [
     ["Request", run.input], ...(spec?.revisions ?? []).map(edit=>["Edit",edit]), ["Direction", direction?.brief], ["Variation", recipe?.instruction],
     ["Status", run.mode === "example" ? "Example · No run" : [demo ? "Simulation" : run.model, statusLabel(agent.status), ms(agent.total_ms)].filter(Boolean).join(" · ")],
+    ["Artwork", image || (agent.html && (spec?.art?.image === "none" ? "Text only" : "Abstract graphic"))],
     ["Headline", spec?.headline], ["Supporting copy", spec?.subheadline],
     ["Actions", spec && [spec.cta_primary, spec.cta_secondary].filter(Boolean).join(" · ")],
     ["Inference", ms(agent.infer_ms)], ["Check time", ms(agent.exec_ms)],
@@ -1645,12 +1728,15 @@ async function loadPersistedRun(runId) {
       for (const agent of run.agents) if (agent.status !== "ready") agent.status = "failed";
     }
     const original = state.originalRun || run;
+    briefPanel.hidden = false;
+    editBrief.hidden = true;
     els.promptInput.value = original.input;
     highlightActivePreset();
     if ([16, 36, 64].includes(original.target_count)) setSelectedScale(original.target_count);
     const sec = run.total_ms ? `${(run.total_ms / 1000).toFixed(1)}s` : run.status;
     setLiveStatus(run.status === "failed" ? "error" : "live", `Saved · ${sec}`);
     renderFullView();
+    showBriefSummary();
     if (run.status !== "completed" && run.status !== "failed") {
       const activity = window.B3Activity?.start({title:"Following a saved run", mode:run.mode === "demo" ? "demo" : "live"});
       setBusyUi(true, "Following run…");

@@ -77,7 +77,7 @@ const RAW_DIRECTIONS: readonly RawDirectionDef[] = [
   },
   {
     id: "apple-dark-keynote",
-    name: "Apple Dark Keynote",
+    name: "Dark Keynote",
     short_name: "Keynote",
     category: "Keynote",
     tone: "dark",
@@ -121,8 +121,8 @@ const RAW_DIRECTIONS: readonly RawDirectionDef[] = [
   },
   {
     id: "cobalt-fintech",
-    name: "Cobalt Fintech",
-    short_name: "Fintech",
+    name: "Cobalt Contrast",
+    short_name: "Cobalt",
     category: "Enterprise",
     tone: "dark",
     brief: "Diagonal midnight-navy-to-cobalt hero split transitioning to crisp white enterprise cards.",
@@ -800,7 +800,7 @@ export const MUTATION_RECIPES: readonly MutationRecipe[] = [
     label: "Dark Keynote Remaster",
     subtitle: "Flagship obsidian stage reveal",
     instruction:
-      "Remaster the winning concept into an Apple Dark Keynote reveal with ultra-short flagship confidence.",
+      "Remaster the winning concept into a Dark Keynote reveal with ultra-short flagship confidence.",
     direction_override_id: "apple-dark-keynote",
   },
   {

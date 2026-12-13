@@ -944,3 +944,33 @@ test("a supplied event schedule preserves dates and times across revisions and r
   assert.deepEqual(buildDefaultSpec(dir,{...ctx,parent:next,revision:"More whitespace"}).schedule,next.schedule);
   assert.equal(buildDefaultSpec(dir,{...ctx,input:"Town Hall: calendar sync and due dates for software teams"}).schedule,undefined);
 });
+
+test("ceramic pages vary the artwork while honoring explicit visual instructions", () => {
+  const render = (request:string) => ART_DIRECTIONS.slice(0,6).map(dir => {
+    const spec = buildDefaultSpec(dir, {
+      input: "Open Studio: evening ceramic workshops for beginners. "+request,
+      inputKind: "pitch", brandName: "Open Studio", displayTitle: "Open Studio", scrape: null, fallbackExcerpt:"",
+    });
+    return compileDesignHtml(spec,dir).html;
+  });
+  const mixed = render("");
+  const prints = mixed.filter(html=>html.includes('aria-label="Studio ceramics"'));
+  assert.equal(prints.length, 4);
+  assert.equal(new Set(prints.map(html=>html.split('aria-label="Studio ceramics"')[1].split('</svg>')[0])).size,4);
+  assert.equal(new Set(mixed.map(html=>html.match(/url\(\/photos\/([^)]+)\)/)?.[1]).filter(Boolean)).size,2);
+  for (const page of render("Use photography only.")) assert.match(page,/url\(\/photos\//);
+  for (const page of render("No photos.")) assert.doesNotMatch(page,/url\(\/photos\//);
+  for (const page of render("Text only.")) assert.doesNotMatch(page,/<div class="art"/);
+});
+
+test("a scarce exact photograph is reserved for the cover unless the brief calls for photos", () => {
+  const images = (extra:string) => ART_DIRECTIONS.slice(0,6).map(dir=>{
+    const spec = buildDefaultSpec(dir,{
+      input:"Starter: sourdough lessons. "+extra, inputKind:"pitch",
+      brandName:"Starter",displayTitle:"Starter",scrape:null,fallbackExcerpt:"",
+    });
+    return compileDesignHtml(spec,dir).html.includes("url(/photos/");
+  });
+  assert.deepEqual(images(""),[false,true,false,false,false,false]);
+  assert.ok(images("Use photography.").every(Boolean));
+});

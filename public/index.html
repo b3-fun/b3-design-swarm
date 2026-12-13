@@ -64,7 +64,14 @@
 
     <main class="studio-main">
       <!-- ── Command Bar + Presets + 16 / 36 Wall / 64 Mega Selector ──────── -->
-      <section class="b3-card command-card" aria-label="Launch Design Swarm">
+      <button type="button" id="edit-brief" class="b3-btn b3-btn-raised" aria-controls="brief-panel" hidden>
+        <span id="current-brief"></span>
+        <strong>Edit brief</strong>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="m4 16 12-12 4 4L8 20H4Zm10-10 4 4"/>
+        </svg>
+      </button>
+      <section id="brief-panel" class="b3-card command-card" aria-label="Launch Design Swarm">
         <div class="presets-row">
           <div class="presets-left">
             <span class="presets-label">Briefs</span>
@@ -123,6 +130,7 @@
               </button>
             </div>
             <button type="button" id="style-toggle" class="b3-btn" data-size="sm" hidden>Style library</button>
+            <button type="button" id="clear-pins" class="b3-btn" data-size="sm" hidden>Clear pins</button>
             <button type="button" id="compare-toggle" class="b3-btn b3-btn-raised" data-size="sm" aria-pressed="false" hidden>Compare</button>
             <div id="density-toggle" class="b3-seg" role="group" aria-label="Grid layout">
               <button id="btn-density-cinema" type="button" class="active" aria-pressed="true">Grid</button>
@@ -291,6 +299,10 @@
   <dialog id="comparison" aria-labelledby="comparison-title">
     <form method="dialog" class="pair-head">
       <h2 class="b3-heading" id="comparison-title">Compare designs</h2>
+      <div class="b3-seg" role="group" aria-label="Compare at the same size">
+        <button type="button" data-pair-mode="desktop">Desktop</button>
+        <button type="button" data-pair-mode="mobile">Mobile</button>
+      </div>
       <button type="button" id="download-comparison" class="b3-btn b3-btn-brand" data-size="sm"
               title="Save both designs in one offline HTML file">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
