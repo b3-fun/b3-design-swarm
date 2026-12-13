@@ -109,7 +109,8 @@ export function artRequest(text: string, previous?: ArtRequest): ArtRequest {
 
 export function photoFor(topic:string, direction:ArtDirection, art:ArtRequest): Photo | undefined {
   if (art.image === "none" || art.image === "graphic") return;
-  const tokens = words(topic);
+  // Color phrases describe the palette. Avoid mountain shots for "forest green".
+  const tokens = words(topic.replace(/\b(?:(?:forest|leaf|olive|apple|mint|sea)[ -]green|(?:ocean|sea|sky|lake)[ -]blue|(?:coffee|chocolate)[ -]brown|clay[ -]red|rose[ -]pink|lemon[ -]yellow|cloud[ -]white)\b/gi, ""));
   if (tokens.has("airbnb")) tokens.add("travel");
   const groups = topics.filter(g=>g.some(w=>tokens.has(w)));
   const ranked = photos.map(p=>{
@@ -131,7 +132,6 @@ export function photoFor(topic:string, direction:ArtDirection, art:ArtRequest): 
   }
   const style = direction.layout;
   if (art.image !== "photo" && ["swiss","brutalist","industrial","cockpit","terminal","poster","gradient"].includes(style)) return;
-  if (direction.index === 2 && tokens.has("coffee") && tokens.has("fog")) return house;
   const matches = ranked.filter(item=>item.score === ranked[0].score ||
     groups.some(group=>group.some(w=>ranked[0].p.tags.includes(w)) && group.some(w=>item.p.tags.includes(w))));
   return matches[direction.index%matches.length].p;

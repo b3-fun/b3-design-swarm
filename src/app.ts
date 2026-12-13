@@ -1,4 +1,4 @@
-import { example } from "./gallery.ts";
+import { example, examplePreview } from "./gallery.ts";
 import { photoBytes, inlinePhotos } from "./art.ts";
 import { projectArchive } from "./package.ts";
 import fs from "node:fs";
@@ -67,6 +67,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
   });
 
   const examples = JSON.stringify(example);
+  const preview = JSON.stringify(examplePreview);
   app.get("/photos/:file", c => {
     const file = c.req.param("file");
     if (file === "manifest.json") return c.body(fs.readFileSync(path.join(PUBLIC_DIR,"photos/manifest.json"), "utf8"),200,{"Content-Type":"application/json"});
@@ -74,7 +75,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
     if (!data) return c.notFound();
     return c.body(data,200,{"Content-Type":"image/webp"});
   });
-  app.get("/api/example", c => c.body(examples, 200, { "Content-Type": "application/json" }));
+  app.get("/api/example", c => c.body(c.req.query("preview") === "1" ? preview : examples, 200, { "Content-Type": "application/json" }));
 
   app.get("/api/meta", (c) => {
     return c.json({

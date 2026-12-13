@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Design Swarm — Compare AI-generated sites on B3IQ</title>
   <meta name="description" content="Explore six free examples, turn a brief or URL into 16, 36 or 64 website designs, and download your favorites as HTML." />
+  <link rel="preload" href="/api/example?preview=1" as="fetch" crossorigin />
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preload" href="./manrope.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/b3iq-ui.css" />
   <link rel="stylesheet" href="/styles.css" />
   <link rel="stylesheet" href="/b3iq-controls.css" />
@@ -108,7 +110,7 @@
           <div class="wall-header-left">
             <h1 id="wall-title" class="wall-title">Fog House</h1>
             <span id="wall-scrape-pill" class="b3-pill" data-tone="quiet" hidden>Source</span>
-            <span id="wall-progress-pill" class="b3-pill tabular-nums" data-tone="brand">Examples</span>
+            <span id="wall-progress-pill" class="b3-pill tabular-nums" data-tone="quiet">Loading examples…</span>
           </div>
 
           <div class="wall-header-right">
@@ -135,6 +137,7 @@
             <strong id="progress-title"></strong>
             <span id="progress-detail" class="tabular-nums"></span>
           </div>
+          <button type="button" id="preview-pick" class="b3-btn b3-btn-brand" data-size="sm" hidden>Preview top pick</button>
           <button type="button" id="inspect-current" class="b3-btn b3-btn-raised" data-size="sm">Inspect agent</button>
           <div id="progress-track" role="progressbar" aria-label="Ready designs" aria-valuemin="0"></div>
         </section>
@@ -206,7 +209,7 @@
           <div class="burst-head">
             <div class="burst-title-row">
               <span id="burst-title" class="race-title">1 → 36 Fork Burst</span>
-              <span id="burst-fork-pill" class="b3-pill" data-tone="brand">4×9 COW Waves</span>
+              <span id="burst-fork-pill" class="b3-pill" data-tone="brand">Waiting for designers</span>
             </div>
             <span id="burst-vm-pill" class="b3-pill" data-tone="quiet">37 MicroVMs</span>
           </div>

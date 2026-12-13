@@ -1,6 +1,6 @@
 # Design Swarm
 
-**Which homepage fits a coffee subscription for remote teams?** Open **Compare** and choose two Fog House designs. See how the photography, type and layout change the same pitch. **Download both** saves a single HTML comparison you can share.
+Turn one brief into a gallery of homepages. Compare two directions, refine a favorite and export the HTML.
 
 <p align="center">
   <a href="https://b3iq.org/deploy?repo=https://github.com/b3-fun/b3-design-swarm">
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/preview.png" alt="Six Fog House example homepages, from a photographic coffee subscription shop to a graphic editorial design" width="1040" />
+  <a href="https://design-swarm.b3iq.app"><img src="./assets/preview.png" alt="Six Fog House storefronts with different photography, typography and page layouts" width="1040" /></a>
 </p>
 
 ## From brief to shortlist

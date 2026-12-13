@@ -272,10 +272,15 @@ export function buildDefaultSpec(
     spec.cta_primary = prior.cta_primary;
     spec.cta_secondary = prior.cta_secondary;
   }
-  const request = ctx.revision || (!prior && ctx.inputKind === "pitch" ? ctx.input : "");
+  // A brand like "Blue House" is neither a color request nor a photo subject.
+  const colon = ctx.input.indexOf(":");
+  const brief = ctx.inputKind === "pitch" && colon > 0 &&
+    ctx.input.slice(0, colon).trim().toLowerCase() === ctx.brandName.toLowerCase()
+    ? ctx.input.slice(colon + 1).trim() || ctx.input : ctx.input;
+  const request = ctx.revision || (!prior && ctx.inputKind === "pitch" ? brief : "");
   spec.art = artRequest(request, prior?.art);
   spec.revisions = [...(prior?.revisions ?? []), ...(ctx.revision ? [ctx.revision] : [])].slice(-6);
-  spec.image_topic = ctx.inputKind === "url" ? [ctx.input,ctx.scrape?.title].join(" ") : ctx.input;
+  spec.image_topic = ctx.inputKind === "url" ? [ctx.input,ctx.scrape?.title].join(" ") : brief;
   spec.exact_cta = /\b(?:cta|(?:primary |main )?button|call to action)(?:\s+(?:text|label|says?|reads?|is|to|as|should|be))*\s*[:=]?\s*["“']([^"”'\n]{1,36})["”']/i.exec(request)?.[1] || prior?.exact_cta;
   spec.exact_headline = /\b(?:headline|title|h1)(?:\s+(?:says?|reads?|is|to|as|should|be))*\s*[:=]?\s*["“']([^"”'\n]{1,78})["”']/i.exec(request)?.[1] || prior?.exact_headline;
   if (spec.exact_cta) spec.cta_primary = spec.exact_cta;

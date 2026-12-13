@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { createApp } from "../src/app.ts";
 import { B3IQError, HttpB3IQClient, estimateRunCostUsd, parseServerTiming } from "../src/b3iq.ts";
@@ -623,6 +624,24 @@ test("the example gallery contains six portable HTML documents and never starts 
       assert.match(agent.html, /<h1>/);
       assert.doesNotMatch(agent.html, /<script|<iframe|<img|url\(https?:/i);
     }
+    const previewText = await (await app.request("/api/example?preview=1")).text();
+    assert.ok(Buffer.byteLength(previewText) < Buffer.byteLength(body) / 2);
+    assert.doesNotMatch(previewText, /data:image/);
+    const preview = JSON.parse(previewText);
+    assert.equal(preview.agents.length, 6);
+    const image = /url\((\/photos\/[^)]+)\)/.exec(preview.agents[0].html)?.[1];
+    assert.ok(image);
+    const photo = await app.request(image);
+    assert.equal(photo.headers.get("Content-Type"), "image/webp");
+    assert.match(photo.headers.get("Cache-Control")!, /max-age=/);
+    const portable = await app.request("/api/runs/example-fog-house/agents/0/html?download=1");
+    assert.equal(await portable.text(), example.agents[0].html);
+    for (const sample of [JSON.parse(body), preview]) {
+      for (const a of sample.agents) {
+        assert.equal(a.byte_size, Buffer.byteLength(a.html));
+        assert.equal(a.local_sha256, createHash("sha256").update(a.html).digest("hex"));
+      }
+    }
     assert.equal((await (await app.request("/api/example")).text()), body);
     assert.equal(db.countRuns(), 0);
     assert.equal(orchestrator.runningRunCount, 0);
@@ -865,5 +884,30 @@ test("a brief-specific headline beats a perfectly sized slogan even when the lat
     assert.equal(saved.agents[0].spec?.headline_source, "response", "paraphrases remain inspectable");
   } finally {
     db.close();
+  }
+});
+
+test("a named brand and color directions do not double as a subject for the photographer", () => {
+  const render = (input: string) => ART_DIRECTIONS.slice(0,16).map(dir => {
+    const spec = buildDefaultSpec(dir, {
+      input, inputKind:"pitch", brandName:classifyInput(input).inferredBrand,
+      displayTitle:input, scrape:null, fallbackExcerpt:"",
+    });
+    return { spec, html:compileDesignHtml(spec,dir).html };
+  });
+  for (const page of render("Blue House: music workshops. Use photography.")) {
+    assert.equal(page.spec.art?.accent, undefined);
+    assert.match(page.html, /url\(\/photos\/(sound|headphones)\.webp\)/);
+  }
+  for (const page of render("Tide House: invoice reminders. Forest green and ocean blue accents.")) {
+    assert.equal(page.spec.art?.accent, "#2258ee");
+    assert.doesNotMatch(page.html, /url\(\/photos/);
+  }
+  const cabins = render('North Pass: a cabin retreat for hikers. Forest green accents, big photos. CTA "Find a cabin".');
+  assert.equal(new Set(cabins.map(p=>p.spec.headline)).size, 16);
+  for (const page of cabins) {
+    assert.match(page.html, /url\(\/photos\/travel\.webp\)/);
+    assert.equal(page.spec.cta_primary,"Find a cabin");
+    assert.ok(page.spec.feature_cards.some(c=>c.title === "Trails"));
   }
 });

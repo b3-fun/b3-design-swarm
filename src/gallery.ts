@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { buildDefaultSpec, compileDesignHtml } from "./compiler.ts";
 import { inlinePhotos } from "./art.ts";
 import { ART_DIRECTIONS } from "./directions.ts";
@@ -13,14 +14,25 @@ function exampleWall() {
     });
     // One photograph and five original illustrations keep all six samples portable.
     const compiled = compileDesignHtml(index === 2 ? spec : {...spec, art:{image:"graphic"}}, direction);
-    const html = inlinePhotos(compiled.html);
+
     return {
       agent_index, direction_id: direction.id, direction_name: direction.name,
       direction_category: direction.category, status: "ready", spec,
-      ...compiled, html, byte_size:Buffer.byteLength(html),
+      ...compiled,
     };
   });
   return { input_kind:"pitch" as const, normalized_url:null, scrape:null, preset_id:null, id: "example-fog-house", status: "completed", mode: "example", input,
     display_title: "Fog House", target_count: agents.length, completed_count: agents.length, agents };
 }
-export const example = exampleWall();
+// Previews share the browser photo cache. Keep the original API and exports portable.
+export const examplePreview = exampleWall();
+export const example = {
+  ...examplePreview,
+  agents:examplePreview.agents.map(agent => {
+    const html = inlinePhotos(agent.html);
+    return html === agent.html ? agent : {
+      ...agent, html, byte_size:Buffer.byteLength(html),
+      local_sha256:createHash("sha256").update(html).digest("hex"),
+    };
+  }),
+};

@@ -50,6 +50,19 @@ const concepts: Concept[] = [
     motif: ["Sample checkout", "$84.00", "Paid"],
   },
   {
+    match: /\b(?:cabin|lodge|chalet)s? (?:retreat|stay|getaway|rental|holiday)|\b(?:mountain|lakeside|forest|alpine) (?:cabin|lodge|chalet)s?\b/i,
+    headline: [
+      "A cabin at the end of the trail", "Make the mountains home", "Wake up by the woods", "A base for your next hike",
+      "Unpack for a few days", "Come in from the trail", "A slower morning outside", "Find your way to the cabin",
+      "Leave the city behind", "A place to put down your pack", "Stay a little closer to nature", "Plan a quiet escape",
+      "Trade your commute for a walk", "Sleep between hikes", "Where will you wake up?", "A weekend in the hills",
+    ],
+    action: ["Find a cabin", "Plan your stay"],
+    sections: ["Cabins", "Trails", "Arrival", "Stay guide"],
+    notes: ["Pick a cabin for your dates and group size.", "Choose a walk by distance, elevation and daylight.", "Check directions and what to pack before setting out."],
+    motif: ["Stay guide","Cabin","Trails"],
+  },
+  {
     match: /\bairbnb\b|cottages?|vacation|lodging|cabin rentals?|holiday homes?|hotels?/i,
     headline: [
       "Find a stay with a story", "Wake up somewhere new", "A room with a different view", "Your weekend, your way",

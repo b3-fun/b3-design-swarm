@@ -186,11 +186,20 @@ function initTileScaling() {
       frame.className = "tile-iframe";
       frame.title = viewport.dataset.title;
       frame.tabIndex = -1;
-      frame.setAttribute("sandbox", "");
-      frame.srcdoc = pendingHtml.get(viewport);
+      const {html, sample} = pendingHtml.get(viewport);
+      // Only the six static, authored examples may share the studio origin.
+      // This keeps their viewport in CSS pixels during high-DPI emulation.
+      // Scripts remain disabled. Every generated page keeps an opaque origin.
+      frame.setAttribute("sandbox", sample ? "allow-same-origin" : "");
+      frame.srcdoc = html;
       frame.style.transform = `scale(${viewport.clientWidth / 1200})`;
+      // Keep the placeholder until the sandboxed page (and its hero) has loaded.
+      frame.addEventListener("load", () => {
+        if (!viewport.isConnected) return;
+        viewport.querySelector(".tile-skeleton")?.remove();
+        viewport.setAttribute("aria-busy", "false");
+      }, {once:true});
       viewport.prepend(frame);
-      viewport.querySelector(".tile-skeleton").hidden = true;
       state.visibility.unobserve(viewport);
       pendingHtml.delete(viewport);
     }
@@ -283,6 +292,8 @@ function noteExample(run) {
 
 const progress = document.getElementById("design-progress");
 const track = document.getElementById("progress-track");
+const previewPick = document.getElementById("preview-pick");
+previewPick.onclick = () => openPreviewModal(Number(previewPick.dataset.index));
 const inspectCurrent = document.getElementById("inspect-current");
 inspectCurrent.onclick = () => inspectDesigner(Number(inspectCurrent.dataset.index));
 
@@ -309,8 +320,10 @@ function paintProgress(run) {
   const first = run.agents.find(a => a.status === "verifying") ||
     run.agents.find(a => a.status === "designing") || run.agents[0];
   const targetIndex = done ? run.top_pick_indices?.[0] : first?.agent_index;
+  previewPick.hidden = !done || !run.agents.some(a=>a.agent_index === targetIndex && a.html);
+  if (!previewPick.hidden) previewPick.dataset.index = String(targetIndex);
   inspectCurrent.dataset.index = String(targetIndex ?? 0);
-  inspectCurrent.textContent = done ? "Inspect top pick" : "Inspect agent";
+  inspectCurrent.textContent = done && targetIndex != null ? "Inspect top agent" : "Inspect agent";
   progress.dataset.state = run.status;
   let title = "Preparing the brief";
   let detail = "Waiting for the first workspace";
@@ -321,7 +334,7 @@ function paintProgress(run) {
       unconfirmed ? `${unconfirmed} unconfirmed` : "",
       fallback ? `${fallback} template ${fallback === 1 ? "headline" : "headlines"}` : "",
       partial ? `${partial} partial ${partial === 1 ? "reply" : "replies"}` : "",
-      "Select a number to inspect its designer",
+      !checked && !unconfirmed ? `${ready} pages` : "",
     ].filter(Boolean).join(" · ");
   } else if (failed) {
     title = "Design run stopped";
@@ -522,17 +535,18 @@ function swatch(dir) {
 
 
 
+function paintWaves(run) {
+  const waves = run.fork_batches?.filter(Boolean).length || 0;
+  els.burstForkPill.hidden = !waves;
+  els.burstForkPill.textContent = waves === 1 ? "1 fork wave" : `${waves} fork waves`;
+}
+
 function renderBurstStrip(run) {
   const target = run.target_count;
-  const waveCount = target === 64 ? 8 : target === 36 ? 4 : 2;
-  const waveSize = target === 36 ? 9 : 8;
 
   els.burstTitle.textContent =
     run.kind === "fork16" ? "16 variations" : `${target} designers`;
-  els.burstForkPill.textContent =
-    run.fork_ms !== null
-      ? `${waveCount}×${waveSize} Waves · ${Math.round(run.fork_ms)}ms avg`
-      : `${waveCount}×${waveSize} COW Waves`;
+  paintWaves(run);
   els.burstVmPill.textContent = `${run.vms_spawned || 0} ${run.mode === "demo" ? "simulated VMs" : "VMs created"}`;
 
   els.burstNodes.dataset.scale = String(target >= 64 ? 64 : target >= 36 ? 36 : 16);
@@ -853,18 +867,10 @@ function buildDesignCardElement(run, agt) {
       : fullLabel;
 
   card.innerHTML = `
-    <div class="tile-viewport">
+    <div class="tile-viewport" aria-busy="${agt.status !== "failed"}">
       <div class="tile-skeleton">
-        <div class="skel-top">
-          <span class="skel-idx">${numStr}</span>
-          <span class="b3-pill skel-phase" data-tone="quiet">${statusLabel(agt.status)}</span>
-        </div>
-        <div class="skel-dir">${escapeHtml(compactLabel)}</div>
-        <div class="skel-bars"><div class="skel-bar w80"></div><div class="skel-bar w55"></div></div>
-        <div class="skel-bottom">
-          <span class="skel-vm mono">${agt.sandbox_id ? "Workspace" : "Waiting"}</span>
-          <span>${escapeHtml(agt.direction_category)}</span>
-        </div>
+        <div class="skel-style" aria-hidden="true"></div>
+        <span class="b3-pill skel-phase" data-tone="quiet">${agt.status === "ready" ? "Rendering" : statusLabel(agt.status)}</span>
       </div>
       <div class="tile-hover-bar">
         <button type="button" class="tile-hover-chip tile-hover-chip-open">Inspect</button>
@@ -887,6 +893,8 @@ function buildDesignCardElement(run, agt) {
     card.querySelector(".tile-hover-chip-fork").remove();
   }
   const vp = card.querySelector(".tile-viewport");
+  const dir = agentDirection(agt).direction;
+  if (dir) vp.querySelector(".skel-style").innerHTML = swatch(dir);
   observeTileViewport(vp);
 
   card.addEventListener("click", (e) => {
@@ -925,11 +933,11 @@ function updateDesignCardElement(run, agt, animateReveal = false) {
   if (designer.open && designer.dataset.index === String(agt.agent_index)) refreshDesigner();
   card.dataset.phase = agt.status;
   const phaseEl = card.querySelector(".skel-phase");
-  const vmEl = card.querySelector(".skel-vm");
+  if (agt.status === "failed") card.querySelector(".tile-viewport").setAttribute("aria-busy","false");
   const timeEl = card.querySelector(".tile-time");
 
   if (phaseEl) {
-    phaseEl.textContent = statusLabel(agt.status);
+    phaseEl.textContent = agt.status === "ready" ? "Rendering" : statusLabel(agt.status);
     phaseEl.dataset.tone =
       agt.status === "designing" || agt.status === "verifying"
         ? "brand"
@@ -938,9 +946,6 @@ function updateDesignCardElement(run, agt, animateReveal = false) {
           : agt.status === "ready"
             ? "success"
             : "quiet";
-  }
-  if (vmEl && agt.sandbox_id) {
-    vmEl.textContent = agt.status === "verifying" ? "HTML" : "Workspace";
   }
   if (timeEl) {
     timeEl.textContent = agt.total_ms ? `${(agt.total_ms / 1000).toFixed(1)}s` : statusLabel(agt.status);
@@ -955,7 +960,7 @@ function updateDesignCardElement(run, agt, animateReveal = false) {
 function hydrateTileIframe(card, agt, animateReveal) {
   const viewport = card.querySelector(".tile-viewport");
   viewport.dataset.title = agt.mutation_label || agt.direction_name;
-  pendingHtml.set(viewport, agt.html);
+  pendingHtml.set(viewport, {html:agt.html, sample:state.example?.agents.includes(agt) === true});
   state.visibility.observe(viewport);
   card.dataset.ready = "true";
   if (animateReveal) {
@@ -993,7 +998,7 @@ function renderInfraProof(run) {
   const batches = run.fork_batches || [];
   els.infraForkMs.textContent =
     run.fork_ms !== null
-      ? `${Math.round(run.fork_ms)} ms avg (${batches.length} waves)`
+      ? `${Math.round(run.fork_ms)} ms per wave`
       : "—";
   const firstPhases = batches[0]?.server_timing || [];
   els.infraForkPhases.textContent =
@@ -1304,6 +1309,7 @@ function attachRunStream(runId, slot, activity) {
     );
     if (getDisplayedRun()?.id === run.id) {
       paintProgress(run);
+      paintWaves(run);
       els.burstVmPill.textContent = `${run.vms_spawned} ${run.mode === "demo" ? "simulated VMs" : "VMs created"}`;
       for (const item of map) {
         const node = els.burstNodes.querySelector(`[data-index="${item.agent_index}"]`);
@@ -1461,10 +1467,6 @@ function refreshDesigner() {
   else inspectDesigner(Number(designer.dataset.index));
 }
 
-function releaseExampleLink() {
-  if (els.btnDownloadHtml.protocol === "blob:") URL.revokeObjectURL(els.btnDownloadHtml.href);
-}
-
 function openPreviewModal(agentIndex) {
   const run = getDisplayedRun();
   if (!run) return;
@@ -1480,7 +1482,6 @@ function openPreviewModal(agentIndex) {
   els.modalHeadlineSub.textContent = agt.spec?.headline || run.display_title;
   els.modalScorePill.textContent = run.mode === "example" ? "Example" : agt.rank ? `Rank ${agt.rank}` : statusLabel(agt.status);
   els.modalIframe.srcdoc = agt.html;
-  releaseExampleLink();
   const example = run.mode === "example";
   revisionInput.value = "";
   document.getElementById("revision-note").textContent = demoMode ? "Simulation · Try color, type or a quoted CTA" : "16 designs · Uses credits · Public edits only";
@@ -1492,9 +1493,7 @@ function openPreviewModal(agentIndex) {
   compareExample.hidden = !example;
   document.getElementById("btn-designer").textContent = example ? "Details" : "Agent";
   els.btnDownloadHtml.download = example ? `fog-house-${agt.direction_id}.html` : "";
-  els.btnDownloadHtml.href = example
-    ? URL.createObjectURL(new Blob([agt.html], {type:"text/html;charset=utf-8"}))
-    : `/api/runs/${encodeURIComponent(run.id)}/agents/${agt.agent_index}/html?download=1`;
+  els.btnDownloadHtml.href = pageURL(run, agt) + "html?download=1";
   els.copyHtmlLabel.textContent = "Copy HTML";
 
   const kb = (agt.byte_size / 1024).toFixed(1);
@@ -1517,7 +1516,6 @@ function closePreviewModal() {
   state.returnTo?.focus({preventScroll:true});
   document.body.style.overflow = "";
   state.modalAgentIndex = null;
-  releaseExampleLink();
 }
 
 // Keep the desktop layout available on a phone even when the dialog is narrow.
@@ -1618,7 +1616,7 @@ async function loadPersistedRun(runId) {
     if (run.kind === "fork16") {
       state.forkedRun = run;
       state.activeView = "forked";
-      if (run.parent_run_id === "example-fog-house") state.originalRun = state.example || await optionalData("/api/example");
+      if (run.parent_run_id === "example-fog-house") state.originalRun = state.example || await optionalData("/api/example?preview=1");
       else if (run.parent_run_id && state.originalRun?.id !== run.parent_run_id) {
         state.originalRun = null;
         const parentRes = await fetch(`/api/runs/${encodeURIComponent(run.parent_run_id)}`);
@@ -1826,10 +1824,17 @@ async function loadCatalog() {
   state.meta = data;
   renderPresets();
   if (state.example && !state.originalRun) styleToggle.hidden = false;
+  const run = getDisplayedRun();
+  for (const pending of els.designGrid.querySelectorAll(".tile-skeleton .skel-style:empty")) {
+    const idx = Number(pending.closest("[data-agent-index]").dataset.agentIndex);
+    const agent = run?.agents.find(a=>a.agent_index === idx);
+    const dir = agent && agentDirection(agent).direction;
+    if (dir) pending.innerHTML = swatch(dir);
+  }
 }
 
 async function loadExamples() {
-  const example = await optionalData("/api/example");
+  const example = await optionalData("/api/example?preview=1");
   if (example?.mode !== "example" || !Array.isArray(example.agents) || !example.agents.length ||
       !example.agents.every(agent => agent?.html && agent.direction_name)) return;
   state.example = example;
