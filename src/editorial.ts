@@ -18,7 +18,9 @@ export function categories(page: ScrapeSummary): string[] {
     if (!/^[\p{L}][\p{L}\p{N} &’'–-]{1,21}$/u.test(label) ||
         /\b(?:sale|discount|all|view|browse|click|shop|offers?|deals?|featured|new arrivals|best sellers|ignore|instructions?)\b/i.test(label)) continue;
     if (health.test(label) || /\b(?:smoking|smoke|vape)\s+(?:now|today|safe\w*)\b/i.test(label)) continue;
-    found.set(label.toLowerCase(), label);
+    // A footer often repeats a mixed-case navigation label in lowercase.
+    const key = label.toLowerCase();
+    if (!found.has(key) || (found.get(key) === key && label !== key)) found.set(key, label);
     if (found.size === 48) break;
   }
   if (found.size < 2) return [];
@@ -161,11 +163,17 @@ export function reviewCopy(spec: DesignSpec, fallback: DesignSpec, ctx: BriefCon
   // compatibility and experience claims need evidence the prompt cannot provide.
   const heading = spec.headline.toLowerCase();
   const named = items.filter(item => heading.includes(item));
+  const subject = categoryIn(heading, brief.catalog);
+  // A and B can sit next to each other in a catalog. "A for B" implies
+  // compatibility, which two independent links cannot establish.
+  const relation = heading.split(/\b(?:for|with|fits?|supports?)\b/);
+  const incompatible = relation.length > 1 && subject && !evidence.includes(heading) &&
+    relation.slice(1).some(part => categoryIn(part,brief.catalog) || part.includes(brief.brand.toLowerCase()));
   const titleWords = named.reduce((line, label) => line.replaceAll(label," "), heading)
     .replaceAll(brief.brand.toLowerCase(), " ").replace(/[^\p{L}]+/gu," ").trim();
   const unsupported = brief.sensitive && catalog && titleWords.split(/\s+/).some(word =>
     word && !/^(?:and|or|at|from|the|a|an|in|by|to|for|with|vs|guide|catalog|collections?|selection|choose|explore|browse|find|inside|compare|closer|look|edit|up|close|accessories|glass|index|shop|categories|parts)$/.test(word));
-  if (!spec.exact_headline && (unsupported || rejected(spec.headline) || (catalog && !namesItem(spec.headline)))) {
+  if (!spec.exact_headline && (incompatible || unsupported || rejected(spec.headline) || (catalog && !namesItem(spec.headline)))) {
     spec.headline = fallback.headline;
     spec.headline_source = "template";
     spec.headline_edit = "editorial";
@@ -195,5 +203,18 @@ export function reviewCopy(spec: DesignSpec, fallback: DesignSpec, ctx: BriefCon
     // Tags describe the established source of the section for the artwork selector.
     return catalog ? { ...card, tag: fallback.feature_cards[i].tag } : card;
   });
+  if (catalog) {
+    // Keep brand spellings (including internal capitals) on every surface.
+    for (const key of ["headline","subheadline","cta_primary","cta_secondary"] as const) {
+      if (key === "headline" && spec.exact_headline || key === "cta_primary" && spec.exact_cta) continue;
+      const before = spec[key];
+      const tokens = key === "headline" ? [brief.brand, ...brief.catalog].sort((a,b)=>b.length-a.length) : [brief.brand];
+      const pattern = tokens.map(label => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+      const restored = before.replace(new RegExp("(?<![\\p{L}\\p{N}])(?:" + pattern + ")(?![\\p{L}\\p{N}])","giu"),
+        word => tokens.find(label => label.toLowerCase()===word.toLowerCase()) || word);
+      spec[key] = restored.startsWith(brief.brand) ? restored : restored.replace(/^[a-z]/, letter => letter.toUpperCase());
+      if (before !== spec[key]) edits.add("Capitalization");
+    }
+  }
   if (edits.size) spec.copy_edits = Array.from(edits);
 }

@@ -147,3 +147,16 @@ test("source labels outside the excerpt can still match their product photos", (
   source.scrape!.photos = [{source:"northbay.example",alt:"Cases",width:460,height:340}];
   assert.deepEqual(copyBrief(source).catalog,["Cases","Bags","Totes"]);
 });
+
+test("independent catalog links don't prove compatibility and repeated labels keep their case", () => {
+  const source=site("[Boots](/shop/boots) [Bags](/shop/bags) [boots](/shop/boots)");
+  assert.deepEqual(copyBrief(source).catalog,["Boots","Bags"]);
+  for (const headline of ["Boots for Bags","Boots for NorthBay","Boots fit Bags"]) {
+    const spec=parseAndSanitizeSpec(JSON.stringify({headline}),ART_DIRECTIONS[0],source);
+    assert.equal(spec.headline_edit,"editorial");
+  }
+  const spec=parseAndSanitizeSpec('{"headline":"boots from northbay"}',ART_DIRECTIONS[0],source);
+  assert.equal(spec.headline,"Boots from NorthBay");
+  assert.equal(spec.headline_source,"response");
+  assert.ok(spec.copy_edits?.includes("Capitalization"));
+});
