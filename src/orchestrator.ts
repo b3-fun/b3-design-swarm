@@ -889,7 +889,8 @@ export class DesignSwarmOrchestrator {
                     const label = categoryIn(candidate.alt, catalog);
                     const title = categoryIn(spec.headline, catalog);
                     // Do not illustrate a different category just to fill a slot.
-                    if (!label || !title || label === title || categoryIn(spec.headline,[label])) spec.site_photo = candidate;
+                    const matches = label && categoryIn(spec.headline,[label]);
+                    if (!catalog.length || !title || matches || spec.art?.image === "photo") spec.site_photo = candidate;
                   }
                 }
                 const compiled = compileDesignHtml(spec, direction);

@@ -133,3 +133,17 @@ test("only source categories can guide the headline toward a captured image", ()
   assert.deepEqual(copyBrief(source).catalog, ["Travel bags", "Cases", "Bags"]);
   assert.match(buildAgentMessages(ART_DIRECTIONS[0], source)[1].content, /Name "Travel bags"/);
 });
+
+test("retail headings cannot turn sensitive categories into benefit claims", () => {
+  for (const headline of ["Glass offers smooth hits","Glass for everyone","Glass for every style","Glass creates a mellow buzz","Glass for precision control"]) {
+    const spec = parseAndSanitizeSpec(JSON.stringify({headline}), ART_DIRECTIONS[0],shop);
+    assert.equal(spec.headline_edit,"editorial",headline);
+  }
+});
+
+test("source labels outside the excerpt can still match their product photos", () => {
+  const source = site("Travel gear shop");
+  source.scrape!.categories = ["Bags","Cases","Totes"];
+  source.scrape!.photos = [{source:"northbay.example",alt:"Cases",width:460,height:340}];
+  assert.deepEqual(copyBrief(source).catalog,["Cases","Bags","Totes"]);
+});

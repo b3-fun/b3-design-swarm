@@ -3,7 +3,7 @@ import type { DesignSpec, ScrapeSummary } from "./types.ts";
 
 // Turn the bounded scrape into copy evidence. Markdown URLs often contain more
 // words (and numbers) than the page. Use the labels, never the tracking strings.
-function categories(page: ScrapeSummary): string[] {
+export function categories(page: ScrapeSummary): string[] {
   const base = URL.parse(page.final_url);
   if (!base) return [];
   const found = new Map<string, string>();
@@ -19,9 +19,14 @@ function categories(page: ScrapeSummary): string[] {
         /\b(?:sale|discount|all|view|browse|click|shop|offers?|deals?|featured|new arrivals|best sellers|ignore|instructions?)\b/i.test(label)) continue;
     if (health.test(label) || /\b(?:smoking|smoke|vape)\s+(?:now|today|safe\w*)\b/i.test(label)) continue;
     found.set(label.toLowerCase(), label);
-    if (found.size === 10) break;
+    if (found.size === 48) break;
   }
-  return found.size >= 2 ? [...found.values()] : [];
+  if (found.size < 2) return [];
+  const labels = [...found.values()];
+  // Keep the short list bounded even on large menus. Give a label with an
+  // exact image match precedence over a category near the top of the page.
+  const featured = (page.photos || []).map(p => found.get(p.alt.toLowerCase())).filter((v): v is string => !!v);
+  return [...new Set([...featured, ...labels])].slice(0,10);
 }
 
 // Captions can rank labels already present in the site's links. They cannot
@@ -58,7 +63,7 @@ export function copyBrief(ctx: BriefContext): CopyBrief {
   // Preserve the site's casing only for a title segment matching the domain.
   const brand = title.split(/\s*[|–—]\s*|\s+-\s+/).find(s =>
     s.toLowerCase() === ctx.brandName.toLowerCase()) || ctx.brandName;
-  const catalog = page ? photoOrder(categories(page), page) : [];
+  const catalog = page ? photoOrder(page.categories ?? categories(page), page) : [];
   const prose = page?.excerpt.replace(/!?\[([^\]\n]*)\]\([^)]*\)/g, catalog.length ? "" : "$1")
     .replace(/https?:\/\/\S+/gi, "").replace(/\s+/g, " ").trim();
   const source = [title, prose?.slice(0, 340)].filter(Boolean).join(". ") ||
@@ -71,6 +76,8 @@ export function copyBrief(ctx: BriefContext): CopyBrief {
 const promotion = /(?:[$£€%]|\b(?:shipping|delivery|save|deals?|promo|discounts?|coupons?|sale|code|now|today)\b)/i;
 const hype = /…$|#\s*1\b|\b(?:guaranteed?|lowest prices?|best prices?|price match|instant(?:ly)?|immediate(?:ly)?)\b/i;
 const initiation = /\b(?:beginner\w*|first|start|try|light up|smell|inhale|puff|smoke(?! shop)|smoking(?! accessories)|drink|consume|buy|order now|shop (?:now|today)|premium)\b/i;
+const effect = /\b(?:smooth(?:er)? (?:hit|draw|inhale)s?|precision control|consistent results|cleaner? (?:hits?|smoke)|potency|smoother|health benefits?|wellness|therapeutic|relief|intoxi\w*|gets? you|highs?|buzz|euphoria|flavou?rful|effects?)\b/i;
+const filler = /\b(?:for (?:every|any|your) (?:style|setup|choice|taste|need|occasion|lifestyle|budget)|for your (?:every )?needs|available for (?:online )?purchase|you deserve|like never before)\b/i;
 const health = /\b(?:safe(?:ty|r|ly)?|risk[ -]?free|health(?:y|ier)?|harmless)\b/i;
 
 // Retain the shop’s identifying context (e.g. material or location) without
@@ -140,9 +147,9 @@ export function reviewCopy(spec: DesignSpec, fallback: DesignSpec, ctx: BriefCon
   const founding = /\b(?:since|est\.?|established|founded(?: in)?)\s+((?:19|20)\d{2})\b/gi;
   const years = new Set(Array.from(evidence.matchAll(founding), m => m[1]));
   const rejected = (line: string) => {
-    if (brief.sensitive && (initiation.test(line) || health.test(line))) return true;
+    if (brief.sensitive && (initiation.test(line) || health.test(line) || effect.test(line))) return true;
     if (!site) return false;
-    if (hype.test(line) || catalog && promotion.test(line)) return true;
+    if (hype.test(line) || catalog && (promotion.test(line) || filler.test(line))) return true;
     if (Array.from(line.matchAll(founding)).some(m => !years.has(m[1]))) return true;
     // Check values as complete tokens so a URL, a different unit or another
     // number containing these digits cannot substantiate a claim.
@@ -150,7 +157,15 @@ export function reviewCopy(spec: DesignSpec, fallback: DesignSpec, ctx: BriefCon
   };
   const items = focus.slice(0,brief.catalog.length);
   const namesItem = (text: string) => items.some(item => text.toLowerCase().includes(item));
-  if (!spec.exact_headline && (rejected(spec.headline) || (catalog && !namesItem(spec.headline)))) {
+  // For sensitive categories, keep headings navigational. Product performance,
+  // compatibility and experience claims need evidence the prompt cannot provide.
+  const heading = spec.headline.toLowerCase();
+  const named = items.filter(item => heading.includes(item));
+  const titleWords = named.reduce((line, label) => line.replaceAll(label," "), heading)
+    .replaceAll(brief.brand.toLowerCase(), " ").replace(/[^\p{L}]+/gu," ").trim();
+  const unsupported = brief.sensitive && catalog && titleWords.split(/\s+/).some(word =>
+    word && !/^(?:and|or|at|from|the|a|an|in|by|to|for|with|vs|guide|catalog|collections?|selection|choose|explore|browse|find|inside|compare|closer|look|edit|up|close|accessories|glass|index|shop|categories|parts)$/.test(word));
+  if (!spec.exact_headline && (unsupported || rejected(spec.headline) || (catalog && !namesItem(spec.headline)))) {
     spec.headline = fallback.headline;
     spec.headline_source = "template";
     spec.headline_edit = "editorial";

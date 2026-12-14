@@ -26,6 +26,7 @@ export interface SitePhoto {
 
 export interface ScrapeSummary {
   photos?: SitePhoto[];
+  categories?: string[];
   url: string;
   final_url: string;
   status_code: number;

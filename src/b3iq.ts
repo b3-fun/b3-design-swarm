@@ -1,3 +1,4 @@
+import { categories } from "./editorial.ts";
 import { capturePictures, readPictures, type Capture } from "./sitePhotos.ts";
 import type { AppConfig } from "./config.ts";
 import type { ScrapeSummary, ServerTimingPhase } from "./types.ts";
@@ -281,8 +282,7 @@ export class HttpB3IQClient implements B3IQClient {
     const description = data.metadata?.description?.trim() || "";
     const excerpt = [description, rawText].filter(Boolean).join("\n").slice(0, 1400);
 
-    return {
-      ...(captures.length ? { captures } : {}),
+    const summary: ScrapeSummary = {
       url: data.url || url,
       final_url: data.final_url || url,
       status_code: typeof data.status_code === "number" ? data.status_code : 200,
@@ -296,6 +296,10 @@ export class HttpB3IQClient implements B3IQClient {
       key_points: extractKeyPoints(excerpt),
       error: null,
     };
+    // A short excerpt alone often ends midway through the first menu. Keep
+    // just the validated same-site labels, never the full document.
+    const catalog = categories({...summary, excerpt: rawText.slice(0,96*1024), photos: captures.map(c=>c.photo)});
+    return { ...summary, ...(catalog.length ? { categories: catalog } : {}), ...(captures.length ? { captures } : {}) };
   }
 
   async createSandbox(
