@@ -1,3 +1,4 @@
+import { capturePictures, readPictures, type Capture } from "./sitePhotos.ts";
 import type { AppConfig } from "./config.ts";
 import type { ScrapeSummary, ServerTimingPhase } from "./types.ts";
 
@@ -67,7 +68,14 @@ export interface ChatCompletionParams {
   signal?: AbortSignal;
 }
 
+// Save only public model identifiers, never a raw response or gateway metadata.
+function modelId(value: unknown): string | undefined {
+  return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._/:+-]{0,127}$/.test(value)
+    && !/^(?:b3os|b3iq)\/default$/.test(value) ? value : undefined;
+}
+
 export interface ChatCompletionResult {
+  served_model?: string;
   content: string;
   finish_reason?: string;
   duration_ms: number;
@@ -77,7 +85,7 @@ export interface ChatCompletionResult {
 }
 
 export interface B3IQClient {
-  visionScrape(url: string, signal?: AbortSignal): Promise<ScrapeSummary>;
+  visionScrape(url: string, signal?: AbortSignal): Promise<ScrapeSummary & { captures?: Capture[] }>;
   createSandbox(
     params: CreateSandboxParams,
     signal?: AbortSignal,
@@ -154,6 +162,20 @@ function extractKeyPoints(text: string): string[] {
   return unique;
 }
 
+// Enforce the response budget while reading, including compressed replies.
+// Never buffer an unbounded value from a third-party page.
+async function readScrapeResponse(response: Response): Promise<unknown> {
+  if (!response.body) throw Error("Missing page");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > 2 * 1024 * 1024) throw Error("Page exceeded the 2 MiB limit");
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
 export class HttpB3IQClient implements B3IQClient {
   readonly baseUrl: string;
   readonly apiKey: string | null;
@@ -204,25 +226,41 @@ export class HttpB3IQClient implements B3IQClient {
     return new B3IQError(res.status, code, detail);
   }
 
-  async visionScrape(url: string, signal?: AbortSignal): Promise<ScrapeSummary> {
+  async visionScrape(url: string, signal?: AbortSignal): Promise<ScrapeSummary & { captures?: Capture[] }> {
     const started = performance.now();
-    const res = await fetch(`${this.baseUrl}/v1/vision/scrape`, {
+    const deadline = this.#combineSignals(this.scrapeTimeoutMs + 2000, signal);
+    const scrape = (pictures: boolean) => fetch(`${this.baseUrl}/v1/vision/scrape`, {
       method: "POST",
       headers: this.#headers({ "content-type": "application/json", accept: "application/json" }),
       body: JSON.stringify({
         url,
         formats: ["markdown", "text"],
         only_main_content: true,
-        timeout_ms: Math.min(this.scrapeTimeoutMs, 8000),
+        ...(pictures && {
+          actions: [{ kind: "evaluate", expression: capturePictures }],
+          block_resources: ["font", "media"],
+        }),
+        timeout_ms: Math.min(this.scrapeTimeoutMs, pictures ? 6500 : 8000),
       }),
-      signal: this.#combineSignals(this.scrapeTimeoutMs + 2000, signal),
+      signal: deadline,
     });
 
+    // An older or temporarily unavailable browser can still supply a text
+    // brief. Keep both attempts inside one deadline. Never retry policy,
+    // authorization or rate limit refusals.
+    let res = await scrape(true);
     if (!res.ok) {
-      throw await this.#parseError(res);
+      const error = await this.#parseError(res);
+      if (!["invalid_request","content_type_unsupported","navigation_failed","capacity_unavailable","timeout"].includes(error.code) ||
+          [401,403,429].includes(error.status)) throw error;
+      res = await scrape(false);
+      if (!res.ok) throw await this.#parseError(res);
     }
 
-    const data = (await res.json()) as {
+    const data = await readScrapeResponse(res) as {
+      actions?: { kind: string; status: string; value?: unknown }[];
+      page_state?: { state?: string };
+      content_withheld?: boolean;
       url?: string;
       final_url?: string;
       status_code?: number;
@@ -233,12 +271,18 @@ export class HttpB3IQClient implements B3IQClient {
       timing?: { total_ms?: number };
     };
 
+    const action = data.actions?.[0], status = data.status_code ?? 200;
+    const captures = status >= 200 && status < 300 && !data.content_withheld &&
+      !["blocked","captcha"].includes(data.page_state?.state ?? "") &&
+      action?.kind === "evaluate" && action.status === "ok"
+      ? readPictures(action.value, data.final_url || url) : [];
     const elapsedMs = roundMs(performance.now() - started);
     const rawText = (data.markdown || data.text || "").trim();
     const description = data.metadata?.description?.trim() || "";
     const excerpt = [description, rawText].filter(Boolean).join("\n").slice(0, 1400);
 
     return {
+      ...(captures.length ? { captures } : {}),
       url: data.url || url,
       final_url: data.final_url || url,
       status_code: typeof data.status_code === "number" ? data.status_code : 200,
@@ -451,6 +495,7 @@ export class HttpB3IQClient implements B3IQClient {
       throw new B3IQError(502, "empty_completion", "Inference endpoint returned empty message content");
     }
 
+    const servedModel = modelId(res.headers.get("x-b3os-model")) || modelId(data.model);
     return {
       content,
       finish_reason: data.choices?.[0]?.finish_reason,
@@ -458,7 +503,8 @@ export class HttpB3IQClient implements B3IQClient {
       prompt_tokens: typeof data.usage?.prompt_tokens === "number" ? data.usage.prompt_tokens : 0,
       completion_tokens:
         typeof data.usage?.completion_tokens === "number" ? data.usage.completion_tokens : 0,
-      model: data.model || params.model,
+      model: servedModel || params.model,
+      served_model: servedModel,
     };
   }
 }

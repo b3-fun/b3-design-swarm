@@ -15,10 +15,10 @@ export function photoBytes(file: string) {
   return readFileSync(file === house.file ? new URL("./fog-house.webp", import.meta.url) : new URL(file, manifest));
 }
 
-export function inlinePhotos(html: string) {
+export function inlinePhotos(html: string, source?: (file:string)=>Buffer|null) {
   // Embed the bytes once at export. Wall cards and the VM checker share compact HTML.
   return html.replace(/<style>[\s\S]*?<\/style>/, style => style.replace(/url\(\/photos\/([\w-]+\.webp)\)/g, (css, file) => {
-    const bytes = photoBytes(file);
+    const bytes = photoBytes(file) || source?.(file);
     return bytes ? `url(data:image/webp;base64,${bytes.toString("base64")})` : css;
   }));
 }

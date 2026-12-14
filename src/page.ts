@@ -1,6 +1,7 @@
 import { artDirection, photoFor, foreground } from "./art.ts";
 import { bookingAction, dateAction } from "./schedule.ts";
 import { productArt } from "./illustrations.ts";
+import { sitePhotoPath } from "./sitePhotos.ts";
 import type { DesignSpec, ArtDirection, LayoutArchetype } from "./types.ts";
 
 const esc = (text:string) => text.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
@@ -109,7 +110,9 @@ function print(s:DesignSpec,d:ArtDirection) {
 
 export function renderLayout(s:DesignSpec,dir:ArtDirection) {
   const d = artDirection(s,dir), t=d.theme, art=s.art??{};
-  const photo=photoFor(s.image_topic || s.tagline,d,art);
+  const site = s.site_photo && sitePhotoPath(s.site_photo.file) && art.image !== "none" && art.image !== "graphic" ? s.site_photo : undefined;
+  const photo = site || photoFor(s.image_topic || s.tagline,d,art);
+  const credit = photo && "credit" in photo ? photo.credit : undefined;
   const asset=photo ? `background-image:url(/photos/${photo.file});background-size:cover;background-position:center;` : "";
   const cover = photo && !art.placement && !art.bg && ["keynote","glass"].includes(d.layout);
   const graphic = photo ? "" : productArt(s,d) || print(s,d);
@@ -128,7 +131,7 @@ export function renderLayout(s:DesignSpec,dir:ArtDirection) {
   const size = s.headline.length>44?5.1:s.headline.length>32?5.8:6.6;
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(s.brand_name)} — ${esc(s.headline)}</title>
-${photo?.credit ? `<meta name="author" content="Photography by ${esc(photo.credit)}">` : ""}
+${credit ? `<meta name="author" content="Photography by ${esc(credit)}">` : ""}
 <style>
 *{box-sizing:border-box;margin:0;min-width:0}html{scroll-padding:20px}
 body{--paper:${t.bg};--ink:${ink};--a:${accent};--ai:${foreground(accent)};--line:color-mix(in srgb,var(--ink) 22%,transparent);--wash:color-mix(in srgb,var(--ink) 6%,var(--paper));
@@ -182,6 +185,6 @@ ${art.quiet?".kicker,.serial,.secondary{display:none}h1{font-weight:400;text-tra
 <main><div class="intro"><div class="kicker">${esc(s.eyebrow)}</div><h1>${esc(s.headline)}</h1><p class="summary">${esc(s.subheadline)}</p>
 <div class="actions"><a class="primary" href="#${target(s.cta_primary,"details")}">${esc(s.cta_primary)} <span aria-hidden="true">↗</span></a>${art.singleAction ? "" : `<a class="secondary" href="#${target(s.cta_secondary,schedule?"details":"part-1")}">${esc(s.cta_secondary)}</a>`}</div></div>
 ${art.image==="none"?"":`<div class="art"${photo?` role="img" aria-label="${esc(photo.alt)}"`:""}>${graphic}</div>`}</main>
-${calendar}<section id="details">${pieces}</section><footer><strong>${esc(s.brand_name)}</strong>${photo?.credit?`<span>Photo · ${esc(photo.credit)}</span>`:""}<a href="#top">Back to top ↑</a></footer>
+${calendar}<section id="details">${pieces}</section><footer><strong>${esc(s.brand_name)}</strong>${site ? `<span>Image from ${esc(site.source)}</span>` : credit ? `<span>Photo · ${esc(credit)}</span>` : ""}<a href="#top">Back to top ↑</a></footer>
 </body></html>`;
 }

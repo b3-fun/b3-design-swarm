@@ -44,7 +44,8 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
 
   app.use("*", async (c, next) => {
     await next();
-    c.header("Cache-Control", c.req.path.startsWith("/photos/") ? "public, max-age=3600" : "private, no-cache");
+    c.header("Cache-Control", c.req.path.startsWith("/photos/site-") ? "private, no-store"
+      : c.req.path.startsWith("/photos/") ? "public, max-age=3600" : "private, no-cache");
     c.header("X-Content-Type-Options", "nosniff");
   });
 
@@ -71,7 +72,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
   app.get("/photos/:file", c => {
     const file = c.req.param("file");
     if (file === "manifest.json") return c.body(fs.readFileSync(path.join(PUBLIC_DIR,"photos/manifest.json"), "utf8"),200,{"Content-Type":"application/json"});
-    const data = photoBytes(file);
+    const data = photoBytes(file) || db.sitePhoto(file);
     if (!data) return c.notFound();
     return c.body(data,200,{"Content-Type":"image/webp"});
   });
@@ -203,7 +204,7 @@ export function createApp({ config, db, orchestrator }: AppDependencies): Hono {
     const idx = Number.parseInt(c.req.param("index"), 10);
     const agent = run.agents.find((a) => a.agent_index === idx);
     if (!agent || !agent.html) return c.text("Design not ready", 404);
-    const html = inlinePhotos(agent.html);
+    const html = inlinePhotos(agent.html, file=>db.sitePhoto(file, run.id));
     if (format === "package.zip") {
       c.header("Content-Disposition",'attachment; filename="design-project.zip"');
       return c.body(projectArchive(html),200,{"Content-Type":"application/zip"});

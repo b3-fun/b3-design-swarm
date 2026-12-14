@@ -402,6 +402,8 @@ function renderContribution(run, agent) {
     line("Headline", fallback ? "Template fallback" : demo ? "Simulated response" : "Model response", fallback ? "warning" : "quiet");
   }
   if (spec.copy_truncated) line("Copy", "Reply cut short · Templates fill missing fields", "warning");
+  if (spec.copy_edits?.length) line("Studio edits", spec.copy_edits.join(" · "));
+  if (spec.site_photo) line("Site image", spec.site_photo.source);
   if (spec.html_check) {
     const matched = spec.html_check === "matched";
     line(demo ? "Simulated check" : "Sandbox check", matched ? "HTML and SHA-256 match" : "Unconfirmed · Local metrics", matched ? "success" : "warning");
@@ -475,7 +477,8 @@ function renderFullView() {
   } else if (run.scrape && run.scrape.status_code > 0) {
     els.wallScrapePill.hidden = false;
     els.wallScrapePill.dataset.tone = "quiet";
-    els.wallScrapePill.textContent = `Fetched · ${Math.round(run.scrape.latency_ms)}ms`;
+    const n = run.scrape.photos?.length || 0;
+    els.wallScrapePill.textContent = n ? `${n} site image${n === 1 ? "" : "s"}` : `Fetched · ${Math.round(run.scrape.latency_ms)}ms`;
   } else if (run.input_kind === "pitch") {
     els.wallScrapePill.hidden = false;
     els.wallScrapePill.dataset.tone = "quiet";
@@ -1345,7 +1348,7 @@ function attachRunStream(runId, slot, activity) {
     run.scrape_ms = data.payload.scrape_ms;
     const ok = run.scrape?.status_code >= 200 && run.scrape.status_code < 400 && !run.scrape.error;
     once("site","Vision", ok ? "Site context received" : "Site unavailable",
-      ok ? `${metric(run.scrape_ms)} ms` : "Continuing with the brief", ok ? "success" : "warning");
+      ok ? `${metric(run.scrape_ms)} ms · ${run.scrape.photos?.length || 0} site images` : "Continuing with the brief", ok ? "success" : "warning");
     if (getDisplayedRun()?.id === run.id) renderFullView();
   });
 
@@ -1519,10 +1522,11 @@ function inspectDesigner(index) {
   const ms = n => n == null ? "" : `${Math.round(n)} ms`;
   const rows = [
     ["Request", run.input], ...(spec?.revisions ?? []).map(edit=>["Edit",edit]), ["Direction", direction?.brief], ["Variation", recipe?.instruction],
-    ["Status", run.mode === "example" ? "Example · No run" : [demo ? "Simulation" : run.model, statusLabel(agent.status), ms(agent.total_ms)].filter(Boolean).join(" · ")],
-    ["Artwork", image || (agent.html && (spec?.art?.image === "none" ? "Text only" : "Abstract graphic"))],
+    ["Status", run.mode === "example" ? "Example · No run" : [demo ? "Simulation" : spec?.served_model || run.model, statusLabel(agent.status), ms(agent.total_ms)].filter(Boolean).join(" · ")],
+    ["Artwork", spec?.site_photo?.alt || image || (agent.html && (spec?.art?.image === "none" ? "Text only" : "Abstract graphic"))],
     ["Headline", spec?.headline], ["Supporting copy", spec?.subheadline],
     ["Actions", spec && [spec.cta_primary, spec.cta_secondary].filter(Boolean).join(" · ")],
+    ["Requested model", !demo && spec?.served_model && run.model !== spec.served_model ? run.model : ""],
     ["Inference", ms(agent.infer_ms)], ["Check time", ms(agent.exec_ms)],
     ["Tokens", !demo && agent.prompt_tokens ? `${agent.prompt_tokens} in · ${agent.completion_tokens} out` : ""],
     ["Page", agent.byte_size ? `${(agent.byte_size/1024).toFixed(1)} KB HTML · ${agent.svg_count} SVG${agent.html?.includes("url(/photos/") ? " · Photo embedded on export" : ""}` : ""],
@@ -1541,7 +1545,7 @@ function inspectDesigner(index) {
     const detail = document.createElement("dd");
     term.textContent = key;
     detail.textContent = value;
-    const target = ["Inference", "Check time", "Tokens", "Page", "Sandbox", "SHA-256"].includes(key) ? metrics : designerFacts;
+    const target = ["Requested model", "Inference", "Check time", "Tokens", "Page", "Sandbox", "SHA-256"].includes(key) ? metrics : designerFacts;
     target.append(term, detail);
   }
   document.getElementById("designer-run").hidden = !metrics.childElementCount;
@@ -1872,7 +1876,14 @@ function bindEvents() {
     }
   });
 
-  document.getElementById("btn-export").onclick = () => exportDialog.showModal();
+  document.getElementById("btn-export").onclick = () => {
+    const agent = getDisplayedRun()?.agents.find(item => item.agent_index === state.modalAgentIndex);
+    const photo = agent?.spec?.site_photo;
+    const notice = document.getElementById("photo-notice");
+    notice.hidden = !photo;
+    notice.textContent = photo ? `Includes an image from ${photo.source}. Check reuse rights before publishing.` : "";
+    exportDialog.showModal();
+  };
   revisionInput.oninput = () => {
     document.getElementById("fork-winner-label").textContent = revisionInput.value.trim() ? "Refine ×16" : "Vary ×16";
   };

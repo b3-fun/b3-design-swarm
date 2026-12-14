@@ -17,7 +17,15 @@ export interface ForkBatchTelemetry {
   sandbox_ids: string[];
 }
 
+export interface SitePhoto {
+  source: string;
+  alt: string;
+  width: number;
+  height: number;
+}
+
 export interface ScrapeSummary {
+  photos?: SitePhoto[];
   url: string;
   final_url: string;
   status_code: number;
@@ -58,12 +66,15 @@ export interface DesignSpec {
   revisions?: string[];
   schedule?: import("./schedule.ts").Schedule;
   image_topic?: string;
+  site_photo?: SitePhoto & { file: string; slot: number };
   art?: import("./art.ts").ArtRequest;
   exact_headline?: string;
   exact_cta?: string;
   // Optional for snapshots assembled before per-design evidence was recorded.
+  served_model?: string;
   headline_source?: "response" | "template";
   headline_edit?: "editorial" | "duplicate";
+  copy_edits?: string[];
   copy_truncated?: boolean;
   html_check?: "matched" | "unconfirmed";
   brand_name: string;

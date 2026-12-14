@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import { example } from "./gallery.ts";
+import { choosePhoto } from "./sitePhotos.ts";
+import { categoryIn, copyBrief } from "./editorial.ts";
 import { EventEmitter } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import { B3IQError, estimateRunCostUsd, roundMs } from "./b3iq.ts";
@@ -608,6 +610,7 @@ export class DesignSwarmOrchestrator {
     };
 
     interface InferOutcome {
+      servedModel?: string;
       raw: string;
       lengthLimited: boolean;
       inferMs: number;
@@ -638,6 +641,7 @@ export class DesignSwarmOrchestrator {
             );
             return {
               raw: infer.content,
+              servedModel: infer.served_model,
               lengthLimited: infer.finish_reason === "length" ||
                 (!infer.finish_reason && infer.completion_tokens >= COPY_TOKEN_LIMIT),
               inferMs: infer.duration_ms,
@@ -665,7 +669,12 @@ export class DesignSwarmOrchestrator {
           ? (async () => {
               const sStart = performance.now();
               try {
-                const scraped = await this.#b3iq.visionScrape(run.normalized_url!, signal);
+                const { captures, ...scraped } = await this.#b3iq.visionScrape(run.normalized_url!, signal);
+                signal.throwIfAborted();
+                if (captures?.length) {
+                  this.#db.savePhotos(run.id, captures.map(c=>c.bytes));
+                  scraped.photos = captures.map(c=>c.photo);
+                }
                 return { scrape: scraped, ms: roundMs(performance.now() - sStart) };
               } catch (err) {
                 const ms = roundMs(performance.now() - sStart);
@@ -870,7 +879,19 @@ export class DesignSwarmOrchestrator {
                   agt.mutation_label,
                   inferRes.lengthLimited,
                 );
+                if (inferRes.servedModel) spec.served_model = inferRes.servedModel;
                 varyHeadline(spec, headlines, briefCtx, direction);
+                if (briefCtx.scrape?.photos?.length && spec.art?.image !== "none" && spec.art?.image !== "graphic") {
+                  const catalog = copyBrief(briefCtx).catalog;
+                  const candidate = choosePhoto(briefCtx.scrape.photos, run.id, agt.agent_index, spec.art?.image === "photo",
+                    agt.agent_index === 0 ? mutationSourceSpec?.site_photo?.slot : undefined);
+                  if (candidate) {
+                    const label = categoryIn(candidate.alt, catalog);
+                    const title = categoryIn(spec.headline, catalog);
+                    // Do not illustrate a different category just to fill a slot.
+                    if (!label || !title || label === title || categoryIn(spec.headline,[label])) spec.site_photo = candidate;
+                  }
+                }
                 const compiled = compileDesignHtml(spec, direction);
 
                 agt.status = "verifying";

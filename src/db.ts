@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { sitePhotoPath } from "./sitePhotos.ts";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type {
@@ -76,6 +77,13 @@ export class DesignSwarmDB {
         finished_at TEXT
       );
 
+      CREATE TABLE IF NOT EXISTS site_photos (
+        run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+        slot INTEGER NOT NULL CHECK(slot BETWEEN 0 AND 5),
+        data BLOB NOT NULL CHECK(length(data) <= 49152),
+        PRIMARY KEY(run_id, slot)
+      );
+
       CREATE TABLE IF NOT EXISTS agents (
         id TEXT PRIMARY KEY,
         run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -125,6 +133,19 @@ export class DesignSwarmDB {
     if (this.#closed) return;
     this.#closed = true;
     this.#db.close();
+  }
+
+  savePhotos(runId: string, photos: Buffer[]): void {
+    const stmt = this.#db.prepare("INSERT INTO site_photos (run_id,slot,data) VALUES (?,?,?)");
+    this.transaction(() => photos.forEach((bytes, index) => stmt.run(runId, index, bytes)));
+  }
+
+  sitePhoto(file: string, runId?: string) {
+    const match = sitePhotoPath(file);
+    if (!match || (runId && runId !== match[1])) return null;
+    const row = this.#db.prepare("SELECT data FROM site_photos WHERE run_id=? AND slot=?")
+      .get(match[1], Number(match[2])) as {data: Uint8Array} | undefined;
+    return row ? Buffer.from(row.data) : null;
   }
 
   countRuns(): number {
@@ -217,6 +238,12 @@ export class DesignSwarmDB {
         run.created_at,
         run.finished_at,
       );
+
+      // A fork must remain exportable even after its original run is deleted.
+      if (run.parent_run_id && run.scrape?.photos?.length) {
+        this.#db.prepare("INSERT INTO site_photos SELECT ?,slot,data FROM site_photos WHERE run_id=?")
+          .run(run.id, run.parent_run_id);
+      }
 
       for (const a of run.agents) {
         insertAgentStmt.run(

@@ -51,7 +51,7 @@ Open [localhost:8000](http://127.0.0.1:8000). Demo mode simulates generation and
 
 ## Run live
 
-Deploy [b3iq.yaml](./b3iq.yaml) with B3IQ inference, Vision and sandbox access. URL briefs use Vision to extract page context. If retrieval fails, the run can continue with the available brief. Review the copy and imagery before publishing.
+Deploy [b3iq.yaml](./b3iq.yaml) with B3IQ inference, Vision and sandbox access. URL briefs use Vision to extract page context and up to six images already loaded by the page. Check that you have permission to reuse those images. Image availability depends on the site and browser. If retrieval fails, the run can continue with the available brief. Review the copy and imagery before publishing.
 
 - **Generation** — The service combines model output with built-in layouts and artwork. It prepares a parent sandbox and processes designs in waves. The number you select is the target design count. Available capacity affects completion time.
 - **Settings** — `B3IQ_MODEL` defaults to `b3os/default`. `INFER_CONCURRENCY` defaults to 8 simultaneous model requests with a maximum of 16. Remaining designers queue locally. Live generation and forking consume credits.
@@ -63,7 +63,7 @@ For a local live run, unset `DEMO_MODE`, configure `B3IQ_API_URL` and supply `B3
 
 - Open the built-in gallery with `GET /api/example`.
 - Send `{"input":"Coffee subscriptions for remote teams","count":16}` to `POST /api/runs`. Input is limited to 320 characters.
-- Follow `GET /api/runs/:id/events`. The wall loads photos from the bundled catalog. `GET /api/runs/:id/agents/:index/html` embeds them for offline use. Use `package.zip` in place of `html` for the B3IQ project.
+- Follow `GET /api/runs/:id/events`. The wall uses site images, illustrations and the bundled catalog. The agent inspector shows the source of a site image, editorial corrections and the model identifier when the provider returns one. `GET /api/runs/:id/agents/:index/html` embeds them for offline use. Use `package.zip` in place of `html` for the B3IQ project.
 - Send `{"agent_index":0,"revision":"Use coral accents and a dark background"}` to `POST /api/runs/:id/fork-winner`. The optional revision accepts up to 320 characters. The model receives the latest six edits plus the selected design’s offer. Changes create a separate run.
 
 ---

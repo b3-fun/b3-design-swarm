@@ -726,15 +726,17 @@ test("length-limited copy keeps complete fields and treats nested or unfinished 
   }
 });
 
-test("chat client preserves the provider's length signal", async (t) => {
+test("chat client preserves the served model and the provider's length signal", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json({
+    model:"b3os/default",
     choices: [{finish_reason: "length", message: {content: '{"headline":"Book an evening wheel","cta1":"'}}],
-  }));
+  }, {headers:{"x-b3os-model":"b3os/served-9b"}}));
   const client = new HttpB3IQClient({
     b3iqApiUrl: "https://local.invalid", b3iqApiKey: null, inferTimeoutMs: 1000, scrapeTimeoutMs: 1000,
   });
   const result = await client.chatCompletion({ model: "test", messages: [], temperature: 0 });
   assert.equal(result.finish_reason, "length");
+  assert.equal(result.served_model, "b3os/served-9b");
 });
 
 test("checked model headlines outrank templates and recovered copy stays labeled without extra calls", async () => {
@@ -753,7 +755,7 @@ test("checked model headlines outrank templates and recovered copy stays labeled
         style === 6 ? '{"headline":"Unverified clay workshop tour"}' : "{}",
       finish_reason: style === 3 ? "length" : style === 4 ? undefined : "stop",
       completion_tokens: style === 3 ? 360 : params.max_tokens!,
-      model: "fixture", duration_ms: 1, prompt_tokens: 100,
+      model: "fixture", served_model: "b3os/fixture", duration_ms: 1, prompt_tokens: 100,
     };
   };
   try {
@@ -765,6 +767,7 @@ test("checked model headlines outrank templates and recovered copy stays labeled
     assert.deepEqual(saved.top_pick_indices.toSorted((a,b) => a-b), [0,1,2]);
     for (const index of [3,4]) {
       const agent = saved.agents[index];
+      assert.equal(agent.spec?.served_model, "b3os/fixture");
       assert.equal(agent.spec?.copy_truncated, true);
       assert.equal(agent.spec?.headline, "Book an evening wheel");
       assert.equal(agent.spec?.headline_source, "response");

@@ -12,7 +12,7 @@
     "dev": "node --watch src/server.ts",
     "demo": "DEMO_MODE=1 node src/server.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/design-swarm.test.ts"
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.1",

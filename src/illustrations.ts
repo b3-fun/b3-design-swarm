@@ -48,6 +48,58 @@ function ceramicArt(dir: ArtDirection) {
   }
 }
 
+// Illustrate the shop itself when no reusable product shot was available.
+// Do not manufacture products, ratings or prices to fill a catalog.
+function shopArt(s:DesignSpec, d:ArtDirection) {
+  const {ink,accent,accentInk,bg} = d.theme;
+  const brand = s.brand_name.toUpperCase().replace(/[^A-Z0-9 ]/g,"").slice(0,16).trim() || "SHOP";
+  const mark = brand[0];
+  const bag = (x:number,y:number,angle:number,paper:string,print:string) => `
+    <g transform="translate(${x} ${y}) rotate(${angle} 68 94)">
+      <path d="M32 78V42C32-3 103-3 103 42V80" stroke="${ink}" stroke-width="7"/>
+      <path d="M10 52H127L141 194H-4Z" fill="${paper}" stroke="${ink}" stroke-width="3"/>
+      <path d="M103 78V52M32 52V78" stroke="${print}" stroke-width="5"/>
+      <text x="68" y="162" text-anchor="middle" fill="${print}" font-size="87" font-weight="900">${mark}</text>
+    </g>`;
+  const shadow = `<ellipse cx="210" cy="244" rx="162" ry="12" fill="${ink}" opacity=".15"/>`;
+  const stripes = Array.from({length:23},(_,i)=>`<rect x="${i*4}" width="${i%3===1?3:1.5}" height="28"/>`).join("");
+  switch (d.index % 5) {
+    case 0:
+      return `${shadow}<g transform="translate(211 134)">
+        <path fill="${accent}" d="M-161-50 0-112 161-50 0 15Z"/>
+        <path fill="${ink}" d="M-161-50 0 15V116L-161 51Z"/>
+        <path fill="${accent}" d="M161-50 0 15V116L161 51Z"/>
+        <path fill="#000" opacity=".2" d="M161-50 0 15V116L161 51Z"/>
+        <path fill="${bg}" opacity=".88" d="M-97-75 -64-88 97-24V19L65 32V-11Z"/>
+        <text transform="translate(-81 58) skewY(22)" font-weight="900" font-size="${Math.min(27,195/brand.length)}" fill="${bg}" text-anchor="middle">${brand}</text>
+        <g transform="translate(43 52) skewY(-22)" fill="${accentInk}">${stripes}</g></g>`;
+    case 1:
+      return `${shadow}<g transform="rotate(-9 210 125)">
+        <rect x="42" y="23" width="336" height="198" rx="12" fill="${accent}"/>
+        <path d="M289 23V221" stroke="${accentInk}" stroke-width="2" stroke-dasharray="6 5"/>
+        <g transform="translate(345 77) rotate(90)" fill="${accentInk}">${stripes}</g>
+        <text x="163" y="147" fill="${accentInk}" font-size="${Math.min(56,330/brand.length)}" text-anchor="middle" font-weight="800">${brand}</text>
+        <path d="M66 49h196M66 195h196" stroke="${accentInk}" stroke-width="2"/>
+      </g>`;
+    case 2:
+      return `<rect x="47" width="326" height="268" rx="3" fill="${ink}"/>
+        <g stroke="${bg}" opacity=".5"><circle cx="210" cy="134" r="112"/><circle cx="210" cy="134" r="97"/></g>
+        <text x="210" y="188" text-anchor="middle" font-family="Georgia,serif" font-size="164" fill="${bg}">${mark}</text>`;
+    case 3:
+      return `<rect width="420" height="268" rx="18" fill="${accent}"/>
+        <path d="M0 104 139 223 241 106 420 194V268H0Z" fill="${ink}" opacity=".35"/>
+        ${bag(72,10,-9,bg,ink)}${bag(204,47,8,ink,bg)}`;
+    default:
+      return `${shadow}<g transform="translate(36 -10) scale(1.12)">${bag(80,12,-8,bg,ink)}</g>
+        <g transform="translate(304 93) rotate(14)">
+          <path d="${Array.from({length:32},(_,i)=>{
+            const r = i%2?55:70; return (i?"L":"M")+r*Math.cos(Math.PI*i/16)+" "+r*Math.sin(Math.PI*i/16)
+          }).join("")}Z" stroke="${ink}" stroke-width="3" fill="${accent}"/>
+          <path d="M-18 18 18-18M-16-18H18V16" stroke="${accentInk}" stroke-width="8"/>
+        </g>`;
+  }
+}
+
 // Original inline art stays in the downloaded HTML. No remote images or script.
 export function productArt(s: DesignSpec, dir: ArtDirection): string | null {
   const t = dir.theme;
@@ -55,6 +107,9 @@ export function productArt(s: DesignSpec, dir: ArtDirection): string | null {
   const topic = [s.brand_name, s.tagline, s.headline, s.subheadline].join(" ");
   if (ceramicIllustration(s.image_topic || topic, dir.layout)) {
     return `<svg viewBox="0 0 420 268" role="img" aria-label="Studio ceramics" fill="none" xmlns="http://www.w3.org/2000/svg">${ceramicArt(dir)}</svg>`;
+  }
+  if (s.feature_cards.some(card=>card.tag === "Catalog") || /\b(?:online shop|storefront|smoke shop|head shop|online store|free shipping|shop by category)\b/i.test(s.image_topic || topic)) {
+    return `<svg viewBox="0 0 420 268" role="img" aria-label="Store branding study" fill="none" xmlns="http://www.w3.org/2000/svg" font-family="Arial,sans-serif">${shopArt(s,dir)}</svg>`;
   }
   // Leave some directions typographic or abstract, especially the poster styles.
   if (!["swiss","bento","split","trust","glass","luxury","organic","magazine","memo","keynote","brutalist","industrial"].includes(dir.layout)) return null;
