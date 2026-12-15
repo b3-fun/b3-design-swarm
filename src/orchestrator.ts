@@ -481,7 +481,7 @@ export class DesignSwarmOrchestrator {
       // A backing-off call must not occupy a model slot.
       // The first wave can occupy the pool for ~2s. An immediate retry
       // exhausts both attempts while those same requests are still running.
-      const busy = lastErr instanceof B3IQError && [429, 503].includes(lastErr.status);
+      const busy = lastErr instanceof B3IQError && (lastErr.status === 429 || lastErr.status === 503);
       await delay(busy ? 2100 : 380, undefined, { signal });
     }
     throw lastErr;
@@ -506,8 +506,9 @@ export class DesignSwarmOrchestrator {
         return res;
       } catch (err) {
         lastErr = err;
+        // A failure with no answer from the API (a lost connection, a call that ran out of time) is retried too.
         const retryable =
-          err instanceof B3IQError
+          err instanceof B3IQError && err.status !== null
             ? err.status === 429 || err.status === 409 || err.status === 502 || err.status === 503
             : true;
         if (!retryable || attempt === 2) throw err;
