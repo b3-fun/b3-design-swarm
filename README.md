@@ -57,7 +57,7 @@ Deploy [b3iq.yaml](./b3iq.yaml) with B3IQ inference, Vision and sandbox access. 
 - **Settings** — `B3IQ_MODEL` defaults to `b3os/default`. `INFER_CONCURRENCY` defaults to 8 simultaneous model requests with a maximum of 16. Remaining designers queue locally. Live generation and forking consume credits.
 - **Storage** — Runs are shared on the default public service. SQLite history persists on the studio volume mounted at `/data`. Use public inputs or restrict access.
 
-For a local live run, unset `DEMO_MODE`, configure `B3IQ_API_URL` and supply `B3IQ_API_KEY` as a secret if your gateway requires it. Use `HOST=127.0.0.1 DATA_DIR=./data/live npm start` to keep live history separate.
+For a local live run, unset `DEMO_MODE` and set `B3IQ_API_KEY` to a key from [b3iq.org/dashboard/keys](https://b3iq.org/dashboard/keys). Use `HOST=127.0.0.1 DATA_DIR=./data/live npm start` to keep live history separate.
 
 ## API
 

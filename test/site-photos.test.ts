@@ -11,9 +11,18 @@ import { choosePhoto, readPictures } from "../src/sitePhotos.ts";
 // A 320 × 280 solid orange WebP, no third-party photography.
 const webp = "UklGRvQAAABXRUJQVlA4IOgAAAAQFwCdASpAARgBPm02mUmkIyKhICgAgA2JaW7hd2Ee3AfgAAAT2Ae+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D32ych77ZOQ99snIe+2TkPfbJyHvtk5D31gAAP7/s9Z///qcfmV/Mr/au///nEsdTu7ZfdaHMCAAAAAAAAAAAAAA";
 const url = "https://north.example";
-const config = loadConfig({ B3IQ_API_URL: "https://platform.invalid", DEMO_MODE: "1" });
+const config = loadConfig({ DEMO_MODE: "1" });
+// The studio's client on the SDK, with `reply` standing in for the platform.
+const clientFor = (reply: (target: string, init: RequestInit) => Response) => new HttpB3IQClient(config, {
+  nodeUrl: "https://platform.invalid", fetch: async (target, init) => reply(target, init ?? {}),
+});
+const problem = (status: number, code: string, headers: Record<string, string> = {}) => Response.json(
+  { type: "https://docs.b3iq.org/errors#" + code, title: code, status, code, detail: code },
+  { status, headers: { "content-type": "application/problem+json", ...headers } },
+);
+const page = { object: "scrape", url, final_url: url, status_code: 200, tier: "fetch", warnings: [], timing: { total_ms: 40 } };
 const result = {
-  final_url: url, status_code: 200, tier: "browser", metadata:{title:"North · Online shop"},
+  ...page, tier: "browser", metadata:{title:"North · Online shop"},
   markdown: "[Scarves](/collections/scarves) [Coats](/collections/coats)",
   actions:[{kind:"evaluate",status:"ok",value:[{webp,caption:'Scarves"><script>void 0</script>'}]}],
 };
@@ -40,9 +49,9 @@ test("only bounded, unique raster frames from untrusted Vision results are accep
   assert.equal(choosePhoto(variants,"run",3,true)?.slot,0);
 });
 
-test("one Vision request retains markdown and captions but never rehosts blocked pages", async t => {
+test("one Vision request retains markdown and captions but never rehosts blocked pages", async () => {
   let calls = 0;
-  t.mock.method(globalThis,"fetch", async (target:string, options: RequestInit) => {
+  const client = clientFor((target, options) => {
     calls++;
     assert.equal(target,"https://platform.invalid/v1/vision/scrape");
     const body = JSON.parse(String(options.body));
@@ -52,7 +61,6 @@ test("one Vision request retains markdown and captions but never rehosts blocked
     assert.doesNotMatch(body.actions[0].expression,/north\.example|fetch\(|XMLHttpRequest/);
     return Response.json(calls===1 ? result : {...result,page_state:{state:"blocked"}});
   });
-  const client = new HttpB3IQClient(config);
   const source = await client.visionScrape(url);
   assert.equal(calls,1);
   assert.equal(source.captures?.length,1);
@@ -60,28 +68,41 @@ test("one Vision request retains markdown and captions but never rehosts blocked
   assert.equal((await client.visionScrape(url)).captures,undefined);
 });
 
-test("unsupported image actions can fall back to text, a refusal cannot", async t => {
+test("unsupported image actions can fall back to text, a refusal cannot", async () => {
   let calls = 0;
-  t.mock.method(globalThis,"fetch", async (_:string, init: RequestInit) => {
+  const client = clientFor((_, init) => {
     calls++;
-    if (calls===1) return Response.json({error:{code:"invalid_request"}},{status:400});
+    if (calls===1) return problem(400,"invalid_request");
     if (calls===2) {
       assert.equal(JSON.parse(String(init.body)).actions,undefined);
-      return Response.json({text:"The shop is open."});
+      return Response.json({...page,text:"The shop is open."});
     }
-    return Response.json({error:{code:"egress_denied"}},{status:403});
+    return problem(403,"egress_denied");
   });
-  const client = new HttpB3IQClient(config);
   assert.equal((await client.visionScrape(url)).excerpt,"The shop is open.");
   await assert.rejects(client.visionScrape(url),/egress_denied/);
   assert.equal(calls,3);
 });
 
-test("source photos stay out of the event stream, embed in exports and survive deleting the parent", async t => {
-  t.mock.method(globalThis,"fetch", async ()=>Response.json(result));
+test("a busy browser gets the text scrape at once, a rate limit is not sent again", async () => {
+  const sent: boolean[] = [];
+  const replies: Response[] = [];
+  const client = clientFor((_, init) => {
+    sent.push("actions" in JSON.parse(String(init.body)));
+    return replies.shift() ?? assert.fail("unexpected request");
+  });
+  replies.push(problem(503,"capacity_unavailable",{"retry-after":"30"}), Response.json({...page,text:"The shop is open."}));
+  assert.equal((await client.visionScrape(url)).excerpt,"The shop is open.");
+  assert.deepEqual(sent,[true,false]);
+  replies.push(problem(429,"rate_limited",{"retry-after":"30"}));
+  await assert.rejects(client.visionScrape(url),{status:429,code:"rate_limited"});
+  assert.deepEqual(sent,[true,false,true]);
+});
+
+test("source photos stay out of the event stream, embed in exports and survive deleting the parent", async () => {
   const db = new DesignSwarmDB(":memory:");
   const client = new DemoB3IQClient({delayMs:1});
-  client.visionScrape = u=>new HttpB3IQClient(config).visionScrape(u);
+  client.visionScrape = u=>clientFor(()=>Response.json(result)).visionScrape(u);
   const orchestrator = new DesignSwarmOrchestrator(config,db,client);
   const app = createApp({config,db,orchestrator});
   try {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import fs from "node:fs";
 import test from "node:test";
 import { createApp } from "../src/app.ts";
 import { B3IQError, HttpB3IQClient, estimateRunCostUsd, parseServerTiming } from "../src/b3iq.ts";
@@ -339,7 +340,7 @@ test("wave failure destroys parent and already-forked VMs with zero leaks", asyn
     async forkSandbox(id: string, count: number) {
       forkAttempt += 1;
       if (forkAttempt === 1) return baseClient.forkSandbox(id, count);
-      throw new B3IQError(429, "concurrency_limited", "org limit reached");
+      throw new B3IQError({ status: 429, code: "concurrency_limited", detail: "org limit reached" });
     },
   };
 
@@ -461,7 +462,7 @@ test("a late sibling fork is drained before failure is published", async () => {
   let forks = 0;
   class DelayedClient extends DemoB3IQClient {
     override async forkSandbox(id: string, count: number) {
-      if (++forks === 2) throw new B3IQError(400, "invalid_request", "fatal fork error");
+      if (++forks === 2) throw new B3IQError({ status: 400, code: "invalid_request", detail: "fatal fork error" });
       // Simulate a gateway that already committed a fork before cancellation.
       await new Promise((resolve) => setTimeout(resolve, 20));
       return super.forkSandbox(id, count);
@@ -542,7 +543,7 @@ test("shutdown cancels queued runs and backoff without new forks or leftover chi
     override async forkSandbox(_id: string, _count: number): Promise<never> {
       forks++;
       attempted.resolve();
-      throw new B3IQError(429, "concurrency_limited", "org limit reached");
+      throw new B3IQError({ status: 429, code: "concurrency_limited", detail: "org limit reached" });
     }
   }
 
@@ -726,17 +727,25 @@ test("length-limited copy keeps complete fields and treats nested or unfinished 
   }
 });
 
-test("chat client preserves the served model and the provider's length signal", async (t) => {
-  t.mock.method(globalThis, "fetch", async () => Response.json({
-    model:"b3os/default",
-    choices: [{finish_reason: "length", message: {content: '{"headline":"Book an evening wheel","cta1":"'}}],
-  }, {headers:{"x-b3os-model":"b3os/served-9b"}}));
-  const client = new HttpB3IQClient({
-    b3iqApiUrl: "https://local.invalid", b3iqApiKey: null, inferTimeoutMs: 1000, scrapeTimeoutMs: 1000,
+test("chat client preserves the served model and the provider's length signal", async () => {
+  const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const client = new HttpB3IQClient({ inferTimeoutMs: 1000, scrapeTimeoutMs: 1000 }, {
+    nodeUrl: "https://local.invalid",
+    fetch: async (url, init) => {
+      sent.push({ url, body: JSON.parse(String(init?.body)) });
+      return Response.json({
+        model:"b3os/default",
+        choices: [{finish_reason: "length", message: {content: '{"headline":"Book an evening wheel","cta1":"'}}],
+      }, {headers:{"x-b3os-model":"b3os/served-9b"}});
+    },
   });
   const result = await client.chatCompletion({ model: "test", messages: [], temperature: 0 });
   assert.equal(result.finish_reason, "length");
   assert.equal(result.served_model, "b3os/served-9b");
+  assert.deepEqual(sent, [{
+    url: "https://local.invalid/v1/infer/chat/completions",
+    body: { model: "test", messages: [], temperature: 0, max_tokens: 520, response_format: { type: "json_object" } },
+  }]);
 });
 
 test("checked model headlines outrank templates and recovered copy stays labeled without extra calls", async () => {
@@ -998,4 +1007,78 @@ test("the studio replaces repeated lines and demeaning copy before the sandbox c
     const exact = await orchestrator.launchRun({input:input+' Headline "Get your hands muddy".',count:16}).completion;
     assert.ok(exact.agents.every(a=>a.spec?.headline==="Get your hands muddy"));
   } finally {db.close()}
+});
+
+test("sandbox calls send what the API takes and keep the client's result shapes", async () => {
+  const sent: Array<{ method?: string; url: string; body: unknown }> = [];
+  const replies: Response[] = [];
+  const client = new HttpB3IQClient({ inferTimeoutMs: 1000, scrapeTimeoutMs: 1000 }, {
+    nodeUrl: "https://local.invalid",
+    fetch: async (url, init) => {
+      const body = String(init?.body ?? "");
+      sent.push({ method: init?.method, url: url.replace("https://local.invalid", ""), body: body.startsWith("{") ? JSON.parse(body) : body });
+      return replies.shift() ?? assert.fail("unexpected request");
+    },
+  });
+  const problem = (status: number, code: string) => Response.json(
+    { type: "https://docs.b3iq.org/errors#" + code, title: code, status, code, detail: code },
+    { status, headers: { "content-type": "application/problem+json" } },
+  );
+  const next = () => sent.splice(0);
+
+  const params = {
+    template: "code-interpreter", vcpu: 1, memory_mib: 512, timeout_s: 180, forkable: true,
+    egress: { mode: "deny" as const }, metadata: { run: "r1" },
+  };
+  replies.push(Response.json({ id: "sbx_parent", object: "sandbox", status: "running", forkable: true }));
+  assert.equal((await client.createSandbox(params)).sandbox.id, "sbx_parent");
+  assert.deepEqual(next(), [{ method: "POST", url: "/v1/sandboxes", body: { ...params, on_idle: "stop" } }]);
+
+  replies.push(Response.json({ object: "file", path: "/workspace/site.html" }));
+  await client.writeFile("sbx_parent", "/workspace/site.html", "<!doctype html>");
+  assert.deepEqual(next(), [{
+    method: "PUT", url: "/v1/sandboxes/sbx_parent/files?path=%2Fworkspace%2Fsite.html&mkdir=1", body: "<!doctype html>",
+  }]);
+
+  const forks = (...ids: string[]) => Response.json(
+    { object: "list", data: ids.map((id) => ({ id, object: "sandbox", status: "running" })) },
+    { headers: { "server-timing": "pause;dur=0.22, copy;dur=114.8, total;dur=165.4" } },
+  );
+  replies.push(forks("sbx_a", "sbx_b"));
+  const forked = await client.forkSandbox("sbx_parent", 2, { run: "r1" });
+  assert.deepEqual(forked.sandboxes.map((sandbox) => sandbox.id), ["sbx_a", "sbx_b"]);
+  assert.deepEqual(forked.server_timing, [
+    { name: "pause", dur_ms: 0.22 }, { name: "copy", dur_ms: 114.8 }, { name: "total", dur_ms: 165.4 },
+  ]);
+  assert.deepEqual(next(), [{ method: "POST", url: "/v1/sandboxes/sbx_parent/fork", body: { count: 2, metadata: { run: "r1" } } }]);
+  replies.push(forks("sbx_a"));
+  await assert.rejects(client.forkSandbox("sbx_parent", 2), { status: 502, code: "invalid_fork_response" });
+  next();
+
+  // A command killed by a signal has no exit code, so it never counts as a pass.
+  replies.push(Response.json({
+    object: "exec_result", exit_code: null, signal: "KILL", timed_out: false, stdout: "{}", stderr: "",
+    stdout_truncated: false, stderr_truncated: false, duration_ms: 12.3456,
+  }));
+  const killed = await client.execCommand("sbx_a", ["python3", "verify_site.py"], { cwd: "/workspace", timeoutMs: 5000 });
+  assert.deepEqual(
+    [killed.exit_code, killed.signal, killed.timed_out, killed.stdout, killed.duration_ms], [null, "KILL", false, "{}", 12.35],
+  );
+  assert.deepEqual(next(), [{
+    method: "POST", url: "/v1/sandboxes/sbx_a/exec", body: { cmd: ["python3", "verify_site.py"], cwd: "/workspace", timeout_ms: 5000 },
+  }]);
+
+  replies.push(problem(404, "sandbox_not_found"), problem(403, "forbidden"));
+  await client.deleteSandbox("sbx_a");
+  await assert.rejects(client.deleteSandbox("sbx_b"), { status: 403, code: "forbidden" });
+  assert.deepEqual(next().map((call) => [call.method, call.url]), [["DELETE", "/v1/sandboxes/sbx_a"], ["DELETE", "/v1/sandboxes/sbx_b"]]);
+});
+
+test("the app reaches B3IQ only through @b3iq/sdk", () => {
+  const src = new URL("../src/", import.meta.url);
+  for (const file of fs.readdirSync(src).filter((name) => name.endsWith(".ts"))) {
+    const code = fs.readFileSync(new URL(file, src), "utf8");
+    assert.doesNotMatch(code, /\/v1\/[a-z]/, `${file} names an API path: call it through @b3iq/sdk`);
+    assert.doesNotMatch(code, /\bfetch\(/, `${file} calls fetch: call B3IQ through @b3iq/sdk`);
+  }
 });
